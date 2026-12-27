@@ -1,0 +1,1211 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+import base64
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+from picard.cluster import Cluster
+from picard.config import get_config
+from picard.mbjson import (
+    medium_to_metadata,
+    recording_to_metadata,
+    release_to_metadata,
+    track_to_metadata,
+)
+from picard.metadata import Metadata
+from picard.webservice.api_helpers.acoustid import AcoustIdAPIHelper
+from picard.webservice.api_helpers.musicbrainz import (
+    build_lucene_query,
+    escape_lucene_query,
+)
+
+from . import cover_archive
+from .album_match import compare_album, value
+from .albums import album_members, proposal_conflict
+from .http import MBID, ids, require, tags
+from .media import directory, opened, safe_relative, stamp
+from .store import Problem, Store, dump, uid
+
+
+def enqueue_request(db, data):
+    action = data.get("action")
+    require(
+        isinstance(action, str)
+        and action
+        in {"search", "lookup", "release", "recording", "cluster", "fingerprint"},
+        "Unknown metadata action.",
+    )
+    payload = {"action": action}
+    if action in {"release", "recording"}:
+        mbid = data.get("mbid")
+        require(
+            isinstance(mbid, str) and MBID.fullmatch(mbid),
+            "Enter a valid MusicBrainz ID.",
+        )
+        payload["mbid"] = mbid
+    if action == "search":
+        query = data.get("query")
+        entity = data.get("entity", "release")
+        require(
+            isinstance(query, str) and 0 < len(query.strip()) <= 140,
+            "Enter a provider search query.",
+        )
+        require(
+            entity in ("release", "recording", "artist"), "Invalid MusicBrainz entity."
+        )
+        payload.update(query=query, entity=entity)
+    if action in {"lookup", "cluster", "fingerprint"} or data.get("files"):
+        payload["files"] = ids(data.get("files"))
+    if action in {"lookup", "fingerprint"}:
+        payload["files"] = [
+            file_id
+            for file_id in payload["files"]
+            if not Store.file(db, file_id)["local_only"]
+        ]
+        require(payload["files"], "The selection contains only local-only files.")
+    if action == "lookup" and data.get("album_context") is True:
+        payload["album_context"] = True
+    if action == "fingerprint":
+        require(len(payload["files"]) == 1, "Select one track for AcoustID.")
+    if action == "cluster":
+        workspace, revision = data.get("workspace"), data.get("revision")
+        require(
+            isinstance(workspace, str) and type(revision) is int,
+            "Expected workspace revision.",
+        )
+        payload.update(workspace=workspace, revision=revision)
+    return Store.enqueue(db, "matches", payload)
+
+
+def cached_metadata(row, *, pending=False):
+    data = json.loads(row["tags"])
+    if pending:
+        data.update(json.loads(row["patch"] or "{}"))
+    metadata = Metadata()
+    for key, values in data.items():
+        if values is not None:
+            metadata[key] = values
+    metadata.length = row["duration"] or 0
+    return metadata
+
+
+def visible_tags(metadata):
+    return {
+        key: values for key, values in metadata.rawitems() if not key.startswith("~")
+    }
+
+
+def explain_match(observed, candidate):
+    signals = {
+        tag: "same" if observed.getall(tag) == candidate.getall(tag) else "different"
+        for tag in (
+            "title",
+            "artist",
+            "album",
+            "tracknumber",
+            "totaltracks",
+            "discnumber",
+            "totaldiscs",
+        )
+        if observed.getall(tag) and candidate.getall(tag)
+    }
+    if observed.length and candidate.length:
+        signals["duration"] = abs(observed.length - candidate.length)
+    return signals
+
+
+def suggest_tracks(observed, candidates):
+    scores = sorted(
+        (
+            (observed.compare(candidate), index)
+            for index, candidate in enumerate(candidates)
+        ),
+        key=lambda entry: (-entry[0], entry[1]),
+    )[:3]
+    suggestions = [
+        {
+            "index": index,
+            "score": round(score, 3),
+            "signals": explain_match(observed, candidates[index]),
+        }
+        for score, index in scores
+    ]
+    notices = []
+    if not suggestions:
+        notices.append("This release has no track candidates.")
+    else:
+        if len(scores) >= 2 and round(scores[0][0] - scores[1][0], 3) <= 0.05:
+            notices.append(
+                "Ambiguous match. The two highest scores are within five percentage points."
+            )
+        if len(suggestions[0]["signals"]) < 2:
+            notices.append(
+                "Limited evidence. Fewer than two metadata fields could be compared."
+            )
+    return suggestions, notices
+
+
+SCRIPT_WALL_SECONDS = 15
+
+
+class Providers:
+    def __init__(self, worker):
+        self.worker = worker
+        self.tagger = worker.media.tagger
+
+    def request(self, job, key, submit):
+        with self.worker.store.connect() as db:
+            cached = db.execute(
+                "SELECT body FROM provider_cache WHERE key=? AND expires>?",
+                (key, time.time()),
+            ).fetchone()
+        if cached:
+            return json.loads(cached["body"])
+        returned = []
+
+        def receive(document, _reply, error):
+            returned.append((document, error))
+
+        request = submit(receive)
+        deadline = time.monotonic() + 20
+        try:
+            while not returned:
+                self.worker.checkpoint(job)
+                if time.monotonic() >= deadline:
+                    raise ValueError(
+                        "Metadata provider timed out or asked Picarr to retry later."
+                    )
+                self.worker.stopped.wait(0.05)
+        finally:
+            if not returned:
+                self.tagger.webservice.abort_task(request)
+        document, error = returned[0]
+        if error or not isinstance(document, (dict, bytes)):
+            raise ValueError("Metadata provider did not return a usable response.")
+        response = json.loads(document) if isinstance(document, bytes) else document
+        if (
+            not isinstance(response, dict)
+            or response.get("status") == "error"
+            or len(dump(response)) > 4_000_000
+        ):
+            raise ValueError("Metadata provider rejected the request.")
+        with self.worker.store.connect(write=True) as db:
+            db.execute("DELETE FROM provider_cache WHERE expires<=?", (time.time(),))
+            db.execute(
+                "INSERT OR REPLACE INTO provider_cache VALUES (?,?,?)",
+                (key, dump(response), time.time() + 86400),
+            )
+        return response
+
+    def musicbrainz(self, job, route, query):
+        contact = os.environ.get("PICARR_CONTACT", "")
+        if (
+            not contact
+            or not contact.isascii()
+            or not all(32 <= ord(ch) < 127 for ch in contact)
+        ):
+            raise ValueError(
+                "Set PICARR_CONTACT to an administrator email or URL to enable MusicBrainz."
+            )
+        return self.request(
+            job,
+            dump([route, query]),
+            lambda callback: self.tagger.mb_api.get(
+                route,
+                callback,
+                unencoded_queryargs=query | {"fmt": "json"},
+                mblogin=False,
+                headers={"User-Agent": f"Picarr/0.1 ({contact})"},
+            ),
+        )
+
+    def evaluate_scripts(self, job, script, rows, *, naming=False):
+        items = []
+        for row in rows:
+            self.worker.checkpoint(job)
+            context = cached_metadata(row, pending=not naming)
+            items.append({"tags": visible_tags(context), "duration": context.length})
+        settings = get_config().setting
+        naming_settings = (
+            {
+                key: settings[key]
+                for key in (
+                    "windows_compatibility",
+                    "replace_dir_separator",
+                    "ascii_filenames",
+                    "win_compat_replacements",
+                    "replace_spaces_with_underscores",
+                )
+            }
+            if naming
+            else {}
+        )
+        data = dump(
+            {
+                "script": script,
+                "items": items,
+                "naming": naming,
+                "settings": naming_settings,
+            }
+        ).encode()
+        with (
+            tempfile.TemporaryFile() as output,
+            subprocess.Popen(
+                [sys.executable, "-m", "picarr.script_runner"],
+                stdin=subprocess.PIPE,
+                stdout=output,
+            ) as process,
+        ):
+            deadline = time.monotonic() + SCRIPT_WALL_SECONDS
+            try:
+                request = data
+                while True:
+                    self.worker.checkpoint(job)
+                    if time.monotonic() >= deadline:
+                        raise ValueError(
+                            "Script preview exceeded its execution deadline."
+                        )
+                    try:
+                        process.communicate(request, timeout=0.2)
+                        break
+                    except subprocess.TimeoutExpired:
+                        request = None
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait()
+            if process.returncode:
+                raise ValueError(
+                    "Script preview exceeded its resource limits or the evaluator exited."
+                )
+            output.seek(0)
+            response = json.load(output)
+        if "error" in response:
+            raise ValueError(f"Script preview failed: {response['error']}")
+        return response["results"]
+
+    def scripts(self, job, payload):
+        with self.worker.store.connect() as db:
+            rows = [Store.file(db, file) for file in payload["files"]]
+        changes = []
+        results = self.evaluate_scripts(job, payload["script"], rows)
+        for row, result in zip(rows, results):
+            protected = set(json.loads(row["protected_tags"]))
+            patch = tags(
+                {
+                    key: value
+                    for key, value in result["patch"].items()
+                    if key not in protected
+                }
+            )
+            output = result["output"]
+            before = visible_tags(cached_metadata(row, pending=True))
+            if patch or output:
+                changes.append(
+                    {
+                        "id": row["id"],
+                        "path": row["path"],
+                        "patch": patch,
+                        "before": {key: before.get(key) for key in patch},
+                        "output": str(output)[:1024],
+                        "revision": row["revision"],
+                        "edit_revision": row["edit_revision"],
+                    }
+                )
+        self.worker.checkpoint(job, {"script_changes": changes})
+
+    def naming(self, job, payload):
+        with self.worker.store.connect() as db:
+            rows = [Store.file(db, file) for file in payload["files"]]
+        changes = []
+        destinations = set()
+        results = self.evaluate_scripts(job, payload["script"], rows, naming=True)
+        for row, result in zip(rows, results):
+            self.worker.checkpoint(job)
+            source = Path(row["path"])
+            try:
+                if "error" in result:
+                    raise ValueError(result["error"])
+                output = result["output"]
+                if not output.strip():
+                    raise ValueError("Script produced an empty filename.")
+                relative = safe_relative(output + source.suffix)
+                if not payload["move"]:
+                    if len(relative.parts) != 1:
+                        raise ValueError(
+                            "Enable moves to use directories in a naming script."
+                        )
+                    relative = source.parent / relative
+                if relative == source:
+                    continue
+                destination_key = (row["root"], str(relative).casefold())
+                if destination_key in destinations:
+                    raise ValueError(
+                        "Two selected tracks have the same planned destination."
+                    )
+                destinations.add(destination_key)
+                directories = self.worker.check_move(row, relative)
+                changes.append(
+                    {
+                        "id": row["id"],
+                        "path": str(source),
+                        "destination": str(relative),
+                        "root": row["root"],
+                        "directories": directories,
+                        "case_only": str(source).casefold() == str(relative).casefold(),
+                        "patch": {},
+                        "before": {},
+                        "revision": row["revision"],
+                        "edit_revision": row["edit_revision"],
+                        "conflict": False,
+                    }
+                )
+            except Exception as exc:  # noqa: BLE001
+                message = (
+                    str(exc)
+                    if isinstance(exc, ValueError)
+                    else "Cannot use the planned destination."
+                )
+                changes.append(
+                    {
+                        "id": row["id"],
+                        "path": str(source),
+                        "conflict": True,
+                        "error": message,
+                    }
+                )
+        valid = [change for change in changes if not change["conflict"]]
+        plan = None
+        if valid and not payload.get("defer_plan"):
+            plan = uid()
+            with self.worker.store.connect(write=True) as db:
+                db.execute(
+                    "INSERT INTO plans(id,created,changes) VALUES (?,?,?)",
+                    (plan, time.time(), dump(valid)),
+                )
+        self.worker.checkpoint(job, {"naming_changes": changes, "plan": plan})
+
+    def cover_search(self, job, payload):
+        contact = os.environ.get("PICARR_CONTACT", "")
+        if (
+            not contact
+            or not contact.isascii()
+            or not all(32 <= ord(ch) < 127 for ch in contact)
+        ):
+            raise ValueError("Set PICARR_CONTACT to use Cover Art Archive.")
+        key = dump(["cover-art", payload["release"]])
+        with self.worker.store.connect() as db:
+            cached = db.execute(
+                "SELECT body FROM provider_cache WHERE key=? AND expires>?",
+                (key, time.time()),
+            ).fetchone()
+        if cached:
+            candidates = json.loads(cached["body"])
+            if all(
+                (self.worker.media.uploads / (item["digest"] + ".jpg")).is_file()
+                and (self.worker.media.artwork / (item["digest"] + ".jpg")).is_file()
+                for item in candidates
+            ):
+                self.worker.checkpoint(job, {"covers": candidates, "file": payload})
+                return
+        try:
+            entries = cover_archive.manifest(payload["release"], contact)
+        except (OSError, TypeError):
+            raise ValueError("Cover Art Archive is unavailable.") from None
+        candidates = []
+        errors = 0
+        for item in entries:
+            self.worker.checkpoint(job)
+            try:
+                content = cover_archive.fetch(
+                    item["url"], 2_000_000, {"image/jpeg", "image/png"}, contact
+                )
+                if content is not None:
+                    digest = self.worker.media.save_upload(content)
+                    candidates.append({"digest": digest, "label": item["label"]})
+            except (OSError, ValueError):
+                errors += 1
+        if errors and not candidates:
+            raise ValueError(
+                "The provider returned no downloadable JPEG or PNG artwork."
+            )
+        if not errors:
+            with self.worker.store.connect(write=True) as db:
+                db.execute(
+                    "INSERT OR REPLACE INTO provider_cache VALUES (?,?,?)",
+                    (key, dump(candidates), time.time() + 86400),
+                )
+        self.worker.checkpoint(job, {"covers": candidates, "file": payload})
+
+    def fingerprint(self, job, row):
+        filename = os.environ.get("PICARR_ACOUSTID_KEY_FILE")
+        key = (
+            Path(filename).read_text().strip()
+            if filename
+            else os.environ.get("PICARR_ACOUSTID_KEY")
+        )
+        if not key:
+            raise ValueError(
+                "Set a personal AcoustID API key to enable fingerprint lookup."
+            )
+        path = Path(row["path"])
+        root = self.worker.roots.get(row["root"])
+        if not root or row["state"] != "available":
+            raise ValueError("The track is unavailable.")
+        with (
+            directory(root[1], path.parts[:-1], row["root_identity"]) as parent,
+            opened(parent, path.name) as (fd, info),
+        ):
+            if stamp(info) != row["stamp"]:
+                raise ValueError("File changed before fingerprinting. Scan again.")
+            try:
+                result = subprocess.run(
+                    ["fpcalc", "-json", "-length", "120", f"/proc/self/fd/{fd}"],
+                    pass_fds=(fd,),
+                    capture_output=True,
+                    timeout=30,
+                    check=False,
+                )
+                document = json.loads(result.stdout)
+                duration = str(round(document["duration"]))
+                fingerprint = document["fingerprint"]
+            except (
+                OSError,
+                subprocess.TimeoutExpired,
+                ValueError,
+                KeyError,
+                TypeError,
+            ):
+                raise ValueError(
+                    "Chromaprint could not fingerprint this file."
+                ) from None
+        self.worker.checkpoint(job)
+        settings = get_config().setting
+
+        def submit(callback):
+            previous = settings["acoustid_apikey"]
+            settings["acoustid_apikey"] = key
+            try:
+                return AcoustIdAPIHelper(self.tagger.webservice).query_acoustid(
+                    callback,
+                    duration=duration,
+                    fingerprint=fingerprint,
+                    meta="recordings",
+                )
+            finally:
+                settings["acoustid_apikey"] = previous
+
+        response = self.request(
+            job, dump(["acoustid", row["id"], row["stamp"]]), submit
+        )
+        candidates = []
+        for item in response.get("results", [])[:10]:
+            for recording in item.get("recordings", [])[:10]:
+                if MBID.fullmatch(recording.get("id", "")):
+                    candidates.append(
+                        summary(recording | {"score": item.get("score")}, "recording")
+                    )
+        self.worker.checkpoint(
+            job, {"candidates": candidates, "selection": [row["id"]]}
+        )
+
+    def matches(self, job, payload):
+        action = payload["action"]
+        with self.worker.store.connect() as db:
+            rows = [Store.file(db, file) for file in payload.get("files", [])]
+        if action == "cluster":
+            self.cluster(payload, rows)
+            return
+        if action == "fingerprint":
+            self.fingerprint(job, rows[0])
+            return
+        if action in {"release", "recording"}:
+            include = (
+                "recordings+artist-credits+labels+release-groups"
+                if action == "release"
+                else "artist-credits+isrcs"
+            )
+            response = self.musicbrainz(
+                job, f"/{action}/{payload['mbid']}", {"inc": include}
+            )
+            candidates = (
+                release_tracks(response)
+                if action == "release"
+                else [recording_candidate(response)]
+            )
+            local = [
+                {
+                    "id": row["id"],
+                    "title": row["title"],
+                    "path": row["path"],
+                    "revision": row["revision"],
+                    "edit_revision": row["edit_revision"],
+                }
+                for row in rows
+            ]
+            candidate_metadata = [
+                Metadata(track["tags"], length=track["duration"])
+                for track in candidates
+            ]
+            for row, item in zip(rows, local):
+                item["suggestions"], item["notices"] = suggest_tracks(
+                    cached_metadata(row), candidate_metadata
+                )
+            result = {
+                "tracks": candidates,
+                "release": payload["mbid"] if action == "release" else None,
+                "files": local,
+                "title": response.get("title", ""),
+            }
+        elif action == "lookup":
+            result = self.contextual_lookup(
+                job, rows, album_context=payload.get("album_context", False)
+            )
+        else:
+            entity = payload.get("entity", "release")
+            response = self.musicbrainz(
+                job,
+                f"/{entity}",
+                {"query": escape_lucene_query(payload["query"]), "limit": "20"},
+            )
+            result = {
+                "candidates": [
+                    summary(item, entity)
+                    for item in response.get(entity + "s", [])[:20]
+                ],
+                "selection": payload.get("files", []),
+            }
+        self.worker.checkpoint(job, result)
+
+    def album_lookup(self, job, payload):
+        workspace = payload["workspace"]
+        counts = {"ready": 0, "attention": 0, "local": 0, "processed": 0}
+        for album in payload["albums"]:
+            self.worker.checkpoint(job, counts)
+            try:
+                state, data = self.lookup_album(job, album, payload)
+            except (ValueError, Problem) as exc:
+                state, data = "attention", {"reasons": [str(exc)]}
+            with self.worker.store.connect(write=True) as db:
+                db.execute(
+                    "INSERT INTO album_proposals VALUES (?,?,?,?,?) "
+                    "ON CONFLICT(workspace,album) DO UPDATE SET state=excluded.state,data=excluded.data "
+                    "WHERE album_proposals.job=excluded.job",
+                    (workspace, album, job, state, dump(data)),
+                )
+            counts[state] += 1
+            counts["processed"] += 1
+            self.worker.checkpoint(job, counts)
+        return "partial" if counts["attention"] else "done"
+
+    def lookup_album(self, job, album, payload):
+        with self.worker.store.connect() as db:
+            indexed = db.execute(
+                "SELECT title,artist,art FROM albums WHERE id=?", (album,)
+            ).fetchone()
+            rows = album_members(db, album)
+            policy = db.execute(
+                "SELECT local_only FROM album_policy WHERE album=?", (album,)
+            ).fetchone()
+            artist_rules = {
+                row["key"].removeprefix("artist:"): json.loads(row["value"])
+                for row in db.execute(
+                    "SELECT key,value FROM album_preferences WHERE key LIKE 'artist:%'"
+                )
+            }
+        if not indexed:
+            return "attention", {"reasons": ["Album left the library."]}
+        data = {"album": dict(indexed)}
+        if (policy and policy["local_only"]) or all(row["local_only"] for row in rows):
+            return "local", data
+        local = [row | {"tags": json.loads(row["tags"])} for row in rows]
+        release_ids = {value(row["tags"], "musicbrainz_albumid") for row in local}
+        release_ids = {key for key in release_ids if MBID.fullmatch(key)}
+        forced = payload.get("release")
+        candidate_ids = (
+            [forced]
+            if forced
+            else sorted(release_ids) + payload.get("candidate_releases", [])
+        )
+        if not forced:
+            search = {"release": indexed["title"]}
+            if indexed["artist"] and indexed["artist"] != "Various Artists":
+                search["artist"] = indexed["artist"]
+            found = self.musicbrainz(
+                job, "/release", {"query": build_lucene_query(search), "limit": "15"}
+            )
+            # Search relevance supplies candidates. Compatibility is determined below.
+            candidates = sorted(
+                found.get("releases", []),
+                key=lambda candidate: (
+                    abs((candidate.get("track-count") or len(rows)) - len(rows)),
+                    -(int(candidate.get("score") or 0)),
+                ),
+            )
+            candidate_ids += [
+                candidate["id"]
+                for candidate in candidates
+                if MBID.fullmatch(candidate.get("id", ""))
+            ]
+        ranked = []
+        for candidate in list(dict.fromkeys(candidate_ids))[:8]:
+            self.worker.checkpoint(job)
+            release = self.musicbrainz(
+                job,
+                f"/release/{candidate}",
+                {"inc": "recordings+artist-credits+labels+release-groups"},
+            )
+            tracks = release_tracks(release)
+            details = summary(release, "release")
+            details["format"] = " / ".join(
+                dict.fromkeys(
+                    medium["format"]
+                    for medium in release.get("media", [])
+                    if medium.get("format")
+                )
+            )
+            details["status"] = release.get("status")
+            details["group"] = (release.get("release-group") or {}).get("id")
+            details["has_cover"] = bool(
+                (release.get("cover-art-archive") or {}).get("front")
+            )
+            fit = compare_album(local, details, tracks, payload.get("preferences", {}))
+            ranked.append((details, fit, tracks))
+        ranked.sort(key=lambda result: result[1]["score"], reverse=True)
+        if not ranked:
+            return "attention", data | {
+                "reasons": ["MusicBrainz returned no suitable releases."]
+            }
+        selected, best, tracks = ranked[0]
+        comparable = ranked[1][1] if len(ranked) > 1 else None
+        reasons = []
+        if len(release_ids) > 1 and not forced:
+            reasons.append("Local files contain contradictory MusicBrainz release IDs.")
+        if best["compatibility"] < 0.79 or best["unmatched"]:
+            reasons.append(
+                "Track evidence is insufficient to map every local file confidently."
+            )
+        if best["ambiguous"]:
+            reasons.append("Some local files have similarly strong track assignments.")
+        if (
+            comparable
+            and abs(best["score"] - comparable["score"]) <= 0.035
+            and not forced
+        ):
+            reasons.append("Multiple releases are similarly compatible.")
+        changes = []
+        for match in best["mapping"]:
+            row = local[match["local"]]
+            candidate = tracks[match["release_track"]]
+            protected = set(json.loads(row["protected_tags"]))
+            patch = {
+                key: values
+                for key, values in candidate["tags"].items()
+                if key not in protected and row["tags"].get(key) != values
+            }
+            conflict = proposal_conflict(row, patch)
+            changes.append(
+                {
+                    "id": row["id"],
+                    "path": row["path"],
+                    "patch": tags(patch),
+                    "before": {key: row["tags"].get(key) for key in patch},
+                    "recording": candidate["recording"],
+                    "release_track": candidate.get("track"),
+                    "confidence": match["score"],
+                    "evidence": match["evidence"],
+                    "conflict": bool(conflict),
+                }
+            )
+        self.apply_album_pipeline(
+            job, local, changes, payload.get("preferences", {}), artist_rules
+        )
+        conflict_count = sum(change["conflict"] for change in changes)
+        matching_reasons = list(reasons)
+        if conflict_count:
+            reasons.append(
+                f"{conflict_count} file(s) have conflicting drafts, unavailable media, or local-only policy."
+            )
+        return ("attention" if reasons else "ready"), data | {
+            "release": selected,
+            "other_versions": [
+                details | {"confidence": fit["compatibility"]}
+                for details, fit, _ in ranked[1:]
+            ],
+            "files": [
+                {key: row[key] for key in ("id", "revision", "edit_revision")}
+                for row in local
+            ],
+            "changes": changes,
+            "summary": {
+                key: best[key]
+                for key in (
+                    "compatibility",
+                    "unmatched",
+                    "coverage",
+                    "missing",
+                    "ambiguous",
+                )
+            }
+            | {
+                "matched": len(best["mapping"]),
+                "conflicting": conflict_count,
+                "fields": sum(len(change["patch"]) for change in changes),
+            },
+            "reasons": reasons,
+            "matching_reasons": matching_reasons,
+            "evidence": best["reasons"],
+        }
+
+    def apply_album_pipeline(self, job, local, changes, preferences, artist_rules):
+        source = {row["id"]: row for row in local}
+        scripts = preferences.get("tag_scripts", [])
+        if not scripts and not artist_rules:
+            return
+        contexts = []
+        for change in changes:
+            row = source[change["id"]]
+            metadata = row["tags"] | change["patch"]
+            contexts.append(row | {"tags": dump(metadata), "patch": None})
+        if scripts and contexts:
+            results = self.evaluate_scripts(job, "\n".join(scripts), contexts)
+        else:
+            results = [{"patch": {}} for _ in contexts]
+        for change, result, context in zip(changes, results, contexts):
+            row = source[change["id"]]
+            protected = set(json.loads(row["protected_tags"]))
+            values = json.loads(context["tags"])
+            values.update(tags(result["patch"]))
+            for field, identifier in (
+                ("artist", "musicbrainz_artistid"),
+                ("albumartist", "musicbrainz_albumartistid"),
+            ):
+                names, mbids = values.get(field) or [], values.get(identifier) or []
+                if len(names) == len(mbids) and names:
+                    values[field] = [
+                        artist_rules[mbid]["preferred"]
+                        if mbid in artist_rules and name == artist_rules[mbid]["source"]
+                        else name
+                        for name, mbid in zip(names, mbids)
+                    ]
+            patch = {
+                field: proposed
+                for field, proposed in values.items()
+                if field not in protected and row["tags"].get(field) != proposed
+            }
+            change["conflict"] = proposal_conflict(row, patch)
+            change["patch"] = tags(patch)
+            change["before"] = {field: row["tags"].get(field) for field in patch}
+
+    def album_operation(self, job, payload):
+        """Apply an operation independently to each selected album."""
+        from .albums import proposal
+        from .http import Handler
+
+        operation = payload["operation"]
+        settings = payload["settings"]
+        workspace = payload["workspace"]
+        outcomes = []
+        combined_changes = []
+        pref = {}
+        upload_digest = None
+        if operation == "upload":
+            try:
+                upload_digest = self.worker.media.save_upload(
+                    base64.b64decode(settings["upload"], validate=True)
+                )
+            except ValueError:
+                raise ValueError("Choose a valid JPEG or PNG front cover.") from None
+        refreshed_releases = set()
+        if operation == "refresh":
+            with self.worker.store.connect() as db:
+                pref = {
+                    row["key"]: json.loads(row["value"])
+                    for row in db.execute("SELECT key,value FROM album_preferences")
+                }
+        albums = (
+            payload["albums"][:1]
+            if operation == "artist" and settings.get("whole_artist")
+            else payload["albums"]
+        )
+        for album in albums:
+            self.worker.checkpoint(job)
+            try:
+                with self.worker.store.connect() as db:
+                    rows = album_members(db, album)
+                    saved = proposal(db, workspace, album)
+                    policy = db.execute(
+                        "SELECT local_only FROM album_policy WHERE album=?", (album,)
+                    ).fetchone()
+                local_only = (policy and policy["local_only"]) or all(
+                    row["local_only"] for row in rows
+                )
+                if local_only and operation in {"refresh", "identify"}:
+                    raise ValueError("This album is managed locally.")
+                files = [row["id"] for row in rows]
+                release = self.album_release(rows, saved)
+                if operation == "refresh":
+                    if release and release not in refreshed_releases:
+                        with self.worker.store.connect(write=True) as db:
+                            db.execute(
+                                "DELETE FROM provider_cache WHERE key=?",
+                                (
+                                    dump(
+                                        [
+                                            f"/release/{release}",
+                                            {
+                                                "inc": "recordings+artist-credits+labels+release-groups"
+                                            },
+                                        ]
+                                    ),
+                                ),
+                            )
+                        refreshed_releases.add(release)
+                    status, result = self.lookup_album(
+                        job, album, {"release": release, "preferences": pref}
+                    )
+                    with self.worker.store.connect(write=True) as db:
+                        db.execute(
+                            "INSERT OR REPLACE INTO album_proposals VALUES (?,?,?,?,?)",
+                            (workspace, album, job, status, dump(result)),
+                        )
+                    if status == "attention":
+                        raise ValueError(" ".join(result["reasons"]))
+                    result = {"fields": result["summary"]["fields"]}
+                elif operation == "identify":
+                    row = next(
+                        (
+                            row
+                            for row in rows
+                            if not row["local_only"] and row["state"] == "available"
+                        ),
+                        None,
+                    )
+                    if row is None:
+                        raise ValueError("No available files for fingerprinting.")
+                    self.fingerprint(job, row)
+                    result = self.album_operation_progress(job)
+                    if not result.get("candidates"):
+                        raise ValueError("AcoustID returned no candidate recordings.")
+                    if result.get("candidates"):
+                        release_candidates = []
+                        for candidate in result["candidates"][:2]:
+                            recording = self.musicbrainz(
+                                job,
+                                "/recording/" + candidate["id"],
+                                {"inc": "releases"},
+                            )
+                            release_candidates.extend(
+                                item["id"]
+                                for item in recording.get("releases", [])[:4]
+                                if MBID.fullmatch(item.get("id", ""))
+                            )
+                        if release_candidates:
+                            outcome, data = self.lookup_album(
+                                job, album, {"candidate_releases": release_candidates}
+                            )
+                            with self.worker.store.connect(write=True) as db:
+                                db.execute(
+                                    "INSERT OR REPLACE INTO album_proposals VALUES (?,?,?,?,?)",
+                                    (workspace, album, job, outcome, dump(data)),
+                                )
+                            if outcome == "attention":
+                                raise ValueError(" ".join(data["reasons"]))
+                elif operation in {"artwork", "upload"}:
+                    if operation == "upload":
+                        result = {
+                            "covers": [
+                                {
+                                    "digest": upload_digest,
+                                    "label": "Uploaded front cover",
+                                }
+                            ]
+                        }
+                    else:
+                        if not release:
+                            raise ValueError(
+                                "Choose a MusicBrainz release before retrieving its artwork."
+                            )
+                        self.cover_search(job, {"release": release})
+                        result = self.album_operation_progress(job)
+                        if not result.get("covers"):
+                            raise ValueError("No approved cover artwork was found.")
+                        result["covers"].sort(
+                            key=lambda cover: "front" not in cover["label"].casefold()
+                        )
+                    result["files"] = [
+                        {key: row[key] for key in ("id", "revision", "edit_revision")}
+                        for row in rows
+                        if row["path"].lower().endswith((".flac", ".mp3"))
+                    ]
+                elif operation == "artist":
+                    with self.worker.store.connect() as db:
+                        result = {
+                            "script_changes": Handler.artist_normalisation(
+                                db, settings | {"files": files}
+                            )
+                        }
+                    if settings.get("remember") and settings.get("mbid"):
+                        result["artist_rule"] = {
+                            key: settings[key]
+                            for key in ("mbid", "source", "preferred")
+                        }
+                    combined_changes.extend(result["script_changes"])
+                else:
+                    method = self.scripts if operation == "scripts" else self.naming
+                    method(
+                        job,
+                        {
+                            "files": files,
+                            "script": settings["script"],
+                            "move": bool(settings.get("move")),
+                            "defer_plan": True,
+                        },
+                    )
+                    result = self.album_operation_progress(job)
+                    if operation == "scripts":
+                        combined_changes.extend(result.get("script_changes", []))
+                outcomes.append({"album": album, "state": "done", "result": result})
+            except (ValueError, Problem) as exc:
+                outcomes.append(
+                    {"album": album, "state": "attention", "reason": str(exc)}
+                )
+            self.worker.checkpoint(
+                job,
+                {
+                    "albums": outcomes,
+                    "processed": len(outcomes),
+                    "script_changes": combined_changes,
+                },
+            )
+        if operation == "naming":
+            self.complete_album_naming(job, outcomes)
+        return (
+            "partial"
+            if any(item["state"] == "attention" for item in outcomes)
+            else "done"
+        )
+
+    def complete_album_naming(self, job, outcomes):
+        from collections import Counter
+
+        changes = [
+            change
+            for album in outcomes
+            if album["state"] == "done"
+            for change in album["result"].get("naming_changes", [])
+        ]
+        destinations = Counter(
+            (change["root"], change["destination"].casefold())
+            for change in changes
+            if not change["conflict"]
+        )
+        for change in changes:
+            if (
+                not change["conflict"]
+                and destinations[(change["root"], change["destination"].casefold())] > 1
+            ):
+                change.update(
+                    conflict=True, error="Several files would use the same destination."
+                )
+        valid = [change for change in changes if not change["conflict"]]
+        plan = None
+        if valid:
+            plan = uid()
+            with self.worker.store.connect(write=True) as db:
+                db.execute(
+                    "INSERT INTO plans(id,created,changes) VALUES (?,?,?)",
+                    (plan, time.time(), dump(valid)),
+                )
+        self.worker.checkpoint(
+            job,
+            {
+                "albums": outcomes,
+                "processed": len(outcomes),
+                "plan": plan,
+                "naming_changes": changes,
+            },
+        )
+
+    def album_operation_progress(self, job):
+        with self.worker.store.connect() as db:
+            return json.loads(
+                db.execute("SELECT progress FROM jobs WHERE id=?", (job,)).fetchone()[0]
+            )
+
+    @staticmethod
+    def album_release(rows, saved):
+        if saved and saved["state"] in {"ready", "accepted"}:
+            match = saved["data"].get("release")
+            if match:
+                return match["id"]
+        releases = {
+            value(json.loads(row["tags"]), "musicbrainz_albumid") for row in rows
+        } - {""}
+        return (
+            next(iter(releases))
+            if len(releases) == 1 and MBID.fullmatch(next(iter(releases)))
+            else None
+        )
+
+    def contextual_lookup(self, job, rows, *, album_context=False):
+        groups = {}
+        for row in rows:
+            key = row["group_id"] if row["album"] else row["id"]
+            groups.setdefault(key or row["id"], []).append(row)
+        if len(groups) > 10:
+            raise ValueError(
+                "Select tracks from up to 10 release or track contexts per lookup."
+            )
+        results = []
+        for members in groups.values():
+            first = members[0]
+            is_release = (album_context or len(members) > 1) and bool(first["album"])
+            entity = "release" if is_release else "recording"
+            title = (
+                first["album"]
+                if is_release
+                else first["title"] or Path(first["path"]).stem
+            )
+            artist = (
+                (first["albumartist"] or first["artist"])
+                if is_release
+                else first["artist"]
+            )
+            search = build_lucene_query({entity: title, "artist": artist})
+            response = self.musicbrainz(
+                job, f"/{entity}", {"query": search, "limit": "20"}
+            )
+            for item in response.get(entity + "s", [])[:20]:
+                results.append(
+                    summary(item, entity)
+                    | {
+                        "selection": [member["id"] for member in members],
+                        "context": title,
+                    }
+                )
+        return {"candidates": results, "selection": [row["id"] for row in rows]}
+
+    def cluster(self, payload, rows):
+        folders = {}
+        for row in rows:
+            folder = Path(row["path"]).parent
+            if re.fullmatch(
+                r"(?:cd|disc|disk)[ _.-]*[0-9]+", folder.name, re.IGNORECASE
+            ):
+                folder = folder.parent
+            folders.setdefault((row["root"], folder), []).append(
+                SimpleNamespace(
+                    filename=row["path"],
+                    metadata=cached_metadata(row),
+                    parent_item=None,
+                    state=None,
+                    id=row["id"],
+                )
+            )
+        groups = [
+            group for files in folders.values() for group in Cluster.cluster(files)
+        ]
+        with self.worker.store.connect(write=True) as db:
+            if not db.execute(
+                "UPDATE workspaces SET revision=revision+1 WHERE id=? AND revision=?",
+                (payload["workspace"], payload["revision"]),
+            ).rowcount:
+                raise ValueError(
+                    "Workspace changed while clustering. Reload and retry."
+                )
+            for group in groups:
+                cluster_id = uid()
+                label = f"{group.title} · {group.artist}"[:100]
+                db.execute(
+                    "INSERT INTO clusters(id,workspace,title,artist) VALUES (?,?,?,?)",
+                    (cluster_id, payload["workspace"], label, group.artist),
+                )
+                for member in group.files:
+                    db.execute(
+                        "UPDATE items SET cluster=?,cluster_id=? WHERE workspace=? AND file=?",
+                        (label, cluster_id, payload["workspace"], member.id),
+                    )
+            db.execute(
+                "DELETE FROM clusters WHERE workspace=? AND NOT EXISTS "
+                "(SELECT 1 FROM items WHERE items.cluster_id=clusters.id)",
+                (payload["workspace"],),
+            )
+
+
+def summary(item, entity):
+    artist = "".join(
+        entry.get("name", "") + entry.get("joinphrase", "")
+        for entry in item.get("artist-credit", [])
+    )
+    if not artist:
+        artist = ", ".join(entry.get("name", "") for entry in item.get("artists", []))
+    return {
+        "id": item["id"],
+        "entity": entity,
+        "title": item.get("title", item.get("name", "")),
+        "artist": artist,
+        "date": item.get("date"),
+        "country": item.get("country"),
+        "count": item.get("track-count"),
+        "score": item.get("score"),
+        "label": ", ".join(
+            entry.get("label", {}).get("name", "")
+            for entry in item.get("label-info", [])
+        ),
+        "catalogue": ", ".join(
+            entry.get("catalog-number") or "" for entry in item.get("label-info", [])
+        ),
+        "description": item.get("disambiguation", ""),
+    }
+
+
+def recording_candidate(response):
+    metadata = Metadata()
+    recording_to_metadata(response, metadata)
+    return {
+        "recording": response["id"],
+        "tags": visible_tags(metadata),
+        "duration": metadata.length,
+    }
+
+
+def release_tracks(response):
+    release = Metadata()
+    release_to_metadata(response, release)
+    media = response.get("media", [])
+    result = []
+    for medium in media:
+        base = Metadata(release)
+        medium_to_metadata(medium, base)
+        base["totaldiscs"] = str(len(media))
+        tracks = (
+            ([medium["pregap"]] if medium.get("pregap") else [])
+            + medium.get("tracks", [])
+            + medium.get("data-tracks", [])
+        )
+        for track in tracks:
+            metadata = Metadata(base)
+            track_to_metadata(
+                track,
+                SimpleNamespace(
+                    metadata=metadata, append_track_artist=lambda _id: None
+                ),
+            )
+            result.append(
+                {
+                    "recording": track["recording"]["id"],
+                    "track": track["id"],
+                    "tags": visible_tags(metadata),
+                    "duration": metadata.length,
+                }
+            )
+            if len(result) >= 500:
+                return result
+    return result

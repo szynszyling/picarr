@@ -1,0 +1,6 @@
+services:
+  picarr:
+    environment:
+      PICARR_PASSWORD_FILE: ""
+      PICARR_ALLOW_UNAUTHENTICATED_LAN: "1"
+    secrets: !reset []

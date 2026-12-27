@@ -1,0 +1,11 @@
+**
+!Dockerfile
+!picarr/
+!picarr/**
+!picard/
+!picard/requirements.txt
+!picard/COPYING.txt
+!picard/AUTHORS.txt
+!picard/picard/
+!picard/picard/**
+**/__pycache__

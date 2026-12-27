@@ -1,0 +1,45 @@
+services:
+  picarr:
+    build: .
+    user: "${PICARR_UID:-1000}:${PICARR_GID:-1000}"
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 45s
+    ports:
+      - "${PICARR_HOST:-127.0.0.1}:${PICARR_HOST_PORT:-8080}:8080"
+    environment:
+      TZ: "${TZ:-UTC}"
+      PICARR_ROOTS: '${PICARR_ROOTS:-{}}'
+      PICARR_PASSWORD_FILE: /run/secrets/picarr_password
+      PICARR_CONTACT: "${PICARR_CONTACT:-}"
+    secrets:
+      - picarr_password
+    volumes:
+      - type: bind
+        source: "${PICARR_STATE:-./data/state}"
+        target: /state
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${PICARR_CONFIG_DIR:-./data/config}"
+        target: /config
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${PICARR_ARTWORK_DIR:-./data/artwork}"
+        target: /artwork
+        bind:
+          create_host_path: false
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/v1/health', timeout=3).close()"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+secrets:
+  picarr_password:
+    file: "${PICARR_PASSWORD_PATH:-./data/password}"

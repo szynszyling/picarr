@@ -1,0 +1,1840 @@
+<!DOCTYPE html>
+<html lang="en" class="h-full">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Picarr — Mobile Music Tagger Prototype</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Noto+Sans+JP:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Noto Sans', 'Noto Sans JP', 'system-ui', 'sans-serif'],
+            mono: ['JetBrains Mono', 'ui-monospace', 'monospace'],
+          },
+          colors: {
+            slate: {50:'#f1f1f1',100:'#eff0f1',200:'#d4d4d4',300:'#bdbdbd',400:'#a0a0a0',500:'#7d7d7d',600:'#5c5c5c',700:'#4d4d4d',800:'#323232',900:'#222222',950:'#2c2c2c'},
+            indigo: {50:'#e8f6fd',100:'#cfecfb',200:'#a3dcf8',300:'#6cc8f3',400:'#33b4ef',500:'#00a1ec',600:'#1b91d5',700:'#1776ae',800:'#145c87',900:'#114663',950:'#0d3044'},
+            emerald: {50:'#eaf7ef',100:'#d2efde',200:'#a9e0bf',300:'#75cc98',400:'#46ba77',500:'#27ae60',600:'#1f8c4d',700:'#196f3d',800:'#155731',900:'#124729',950:'#0a2917'},
+            amber: {50:'#fef3e9',100:'#fde3cc',200:'#fbc899',300:'#f9ab66',400:'#f89133',500:'#f67400',600:'#c55d00',700:'#944600',800:'#6f3500',900:'#5a2b00',950:'#331800'},
+            rose: {50:'#fcedef',100:'#f8d8dc',200:'#f1b4bb',300:'#ea8a95',400:'#e26774',500:'#da4453',600:'#b93442',700:'#932a35',800:'#74222b',900:'#5c1c23',950:'#380f14'},
+            accent: {
+              50: '#eef2ff',
+              100: '#e0e7ff',
+              500: '#6366f1',
+              600: '#4f46e5',
+              700: '#4338ca',
+            }
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    /* Custom scrollbar hiding for horizontal chip strips */
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+    /* Smooth animations for sheets and toasts */
+    @keyframes slideUp {
+      from { transform: translateY(100%); opacity: 0.7; }
+      to { transform: translateY(0); opacity: 1; }
+    }
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .animate-slide-up { animation: slideUp 0.24s cubic-bezier(0.16, 1, 0.3, 1); }
+    .animate-fade-in { animation: fadeIn 0.2s ease-out; }
+
+    /* Desktop phone frame presentation */
+    @media (min-width: 640px) {
+      .phone-bezel {
+        box-shadow: 0 25px 60px -15px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(255,255,255,0.08) inset;
+      }
+    }
+
+    /* Minimum 44px touch targets */
+    .touch-target {
+      min-height: 44px;
+      min-width: 44px;
+    }
+
+    /* Focus rings */
+    button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+      outline: 2px solid #6366f1;
+      outline-offset: 2px;
+    }
+    /* Readable text on phones; 16px fields stop iOS zooming on focus */
+    #app .text-\[10px\], #app .text-\[11px\] { font-size: 12px; line-height: 16px; }
+    #app .text-xs { font-size: 13px; line-height: 18px; }
+    #app input:not([type=checkbox]), #app select, #app textarea { font-size: 16px; }
+    #app button { min-height: 40px; }
+    #app input[type=checkbox] { width: 24px; height: 24px; }
+    [data-row] { cursor: pointer; }
+    .pb-safe { padding-bottom: max(4px, env(safe-area-inset-bottom)); }
+    summary { list-style: none; cursor: pointer; }
+    summary::-webkit-details-marker { display: none; }
+    #album-list summary .chev { transition: transform .15s; }
+    #album-list details[open] > summary .chev { transform: rotate(90deg); }
+    /* Breeze with square edges */
+    #app .shadow-sm, #app .shadow-xl, #app .shadow-2xl { box-shadow: none; }
+    #app header, #app nav { background: #dee0e2; }
+    .dark #app header, .dark #app nav { background: #292c30; }
+    #app button:has(> img) { display: inline-flex; align-items: center; justify-content: center; gap: 4px; }
+    #app .status-badge { display: inline-flex; gap: 3px; }
+    #app .status-badge * { font-size: 10px; line-height: 12px; }
+    #app .status-badge > span { display: inline-flex; align-items: center; gap: 2px; padding: 1px 4px; }
+    #app .status-badge img, #app .status-badge svg { width: 10px; height: 10px; }
+    #app .status-badge > span { background: transparent !important; border: 0; padding: 0; }
+    /* Breeze widgets */
+    #app { --view:#fcfcfc; --btn:#fcfcfc; --win:#eff0f1; --line:#bcc0c3; --text:#232629; --blue:#3daee9; --tint:rgba(61,174,233,.22); background:var(--win); }
+    .dark #app { --view:#141618; --btn:#292c30; --win:#202326; --line:#4d5257; --text:#fcfcfc; }
+    #app button:is([class*="bg-white"],[class*="bg-slate-"],[class*="bg-indigo-"],[class*=" border"]):not([data-album]):not([data-row] > button) { background:var(--btn) !important; color:var(--text) !important; border:1px solid var(--line) !important; }
+    #app#app button[class*="bg-indigo-5"], #app#app button[class*="bg-indigo-6"] { background:var(--tint) !important; border-color:var(--blue) !important; }
+    #app#app button[class*="bg-rose-"] { border-color:#da4453 !important; color:#da4453 !important; }
+    #app#app button:not([data-album]):hover, #app button:focus-visible { border-color:var(--blue); }
+    #app#app button:active { background:var(--tint) !important; }
+    #app input:not([type=checkbox]):not([type=radio]), #app select, #app textarea { background-color:var(--view); color:var(--text); border:1px solid var(--line); }
+    #app input:focus, #app select:focus, #app textarea:focus { border-color:var(--blue); outline:none; box-shadow:0 0 0 1px var(--blue); }
+    #app input[type=checkbox] { appearance:none; width:20px; height:20px; border:1px solid var(--line); background:var(--view); display:grid; place-content:center; }
+    #app input[type=checkbox]:checked { background:var(--tint); border-color:var(--blue); }
+    #app input[type=checkbox]:checked::after { content:""; width:6px; height:11px; margin-top:-3px; border:solid var(--text); border-width:0 2px 2px 0; transform:rotate(45deg); }
+    /* Tab bars */
+    #app .grid.p-1 { background:transparent; padding:0; border-bottom:1px solid var(--line); }
+    #app .grid.p-1 > button { background:transparent !important; border:0 !important; border-top:2px solid transparent !important; box-shadow:none; }
+    #app .grid.p-1 > button[class*="shadow-sm"] { background:var(--btn) !important; border-top-color:var(--blue) !important; }
+    #app nav button[class*="text-indigo"] { background:var(--tint) !important; box-shadow:inset 0 2px 0 var(--blue); color:var(--text); }
+    #app header, #app nav { border-color:var(--line); }
+    /* Breeze press: blue fill and outline */
+    button, summary, [data-row] { -webkit-tap-highlight-color: transparent; }
+    #app button, #app summary, #app [data-row] { transition: background-color .15s, box-shadow .15s; }
+    #app#app button.pressed, #app summary.pressed, #app [data-row].pressed, #app#app button:active, #app summary:active {
+      background: rgba(61,174,233,.45) !important; box-shadow: inset 0 0 0 1px #3daee9 !important; transform: none !important; }
+    #app textarea { resize: none; field-sizing: content; min-height: 44px; }
+    /* Swipe-down sheets */
+    #app .drag-sheet { overscroll-behavior: contain; }
+    #app .drag-sheet [class*="overflow-y-auto"] { overscroll-behavior: contain; }
+    #app .grab { display: flex; justify-content: center; align-items: center; height: 24px; flex: none; touch-action: none; cursor: grab; margin-bottom: 0; }
+    #app .grab span { width: 44px; height: 4px; background: #7f8589; }
+    #app .grab.pulling span, #app .pulling .grab span { background: #3daee9; }
+    /* Darkly: soft corners, borderless raised controls */
+    .dark #app { --view:#2c2c2c; --btn:#323232; --win:#222222; --line:#3d3d3d; --text:#f1f1f1; --blue:#3478da; --tint:rgba(27,145,213,.35); }
+    #app header, #app nav, .dark #app header, .dark #app nav { background:#1c1c1c; border-color:#111; }
+    #app button, #app input, #app select, #app textarea, #app summary, #app .pressed { border-radius:6px !important; }
+    #app [class*="rounded-2xl"], #app [class*="rounded-xl"]:not(button):not(input):not(select) { border-radius:9px; }
+    #app [data-row] { border-radius:0; }
+    #app .drag-sheet { border-radius:12px 12px 0 0; }
+    #app .rounded-full, #app .grab span { border-radius:999px; }
+    #app button:is([class*="bg-white"],[class*="bg-slate-"],[class*="bg-indigo-"],[class*=" border"]):not([data-album]):not([data-row] > button) { border-color:transparent !important; box-shadow:0 1px 3px rgba(0,0,0,.45); }
+    #app#app button[class*="bg-indigo-5"], #app#app button[class*="bg-indigo-6"] { background:#1b91d5 !important; border-color:transparent !important; }
+    #app#app button:not([data-album]):hover { border-color:#00a1ec; }
+    #app#app button.pressed, #app#app button:active, #app summary.pressed, #app [data-row].pressed, #app summary:active { background:#1b91d5 !important; box-shadow:none !important; }
+    #app input[type=checkbox] { border-radius:4px !important; border-color:#5c5c5c; }
+    #app input[type=checkbox]:checked { background:#1b91d5; border-color:#1b91d5; }
+    #app .grid.p-1 { background:#1c1c1c; border:0; border-radius:9px; padding:3px; }
+    #app .grid.p-1 > button, #app .grid.p-1 > button[class*="shadow-sm"] { border:0 !important; }
+    #app .grid.p-1 > button[class*="shadow-sm"] { background:#323232 !important; box-shadow:0 1px 3px rgba(0,0,0,.5); }
+    #app nav button[class*="text-indigo"] { background:var(--tint) !important; box-shadow:none; }
+    #app .cover { border-radius: 0 !important; }
+    /* Sheets open partway */
+    #app .z-40 { justify-content: flex-end; }
+    #app .z-40.items-end { justify-content: center; }
+    #app .z-40 .drag-sheet { max-height: 65% !important; transition: height .3s ease, max-height .3s ease, transform .25s ease; }
+    #app .z-40 .drag-sheet.h-full { height: 65% !important; }
+    #app .z-40 .drag-sheet.expanded { max-height: 100% !important; }
+    #app .z-40 .drag-sheet.h-full.expanded { height: 100% !important; }
+    #app #filter-chips { overflow: hidden; gap: 4px; }
+    #app #filter-chips > button { flex: 1 1 auto; min-width: 0; padding-left: 4px; padding-right: 4px; white-space: nowrap; }
+    /* Dense rows: data-row and album rows sit flush */
+    #app [data-album] { min-height: 52px; border-radius: 0 !important; border-width: 1px 0 0 !important; }
+  </style>
+</head>
+<body class="h-full bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-sans antialiased transition-colors duration-200 flex flex-col items-center justify-center sm:p-4 overflow-hidden">
+
+  <!-- Desktop subtle header outside phone frame -->
+  <div class="design-preview-only hidden sm:flex items-center justify-between w-full max-w-[430px] mb-2.5 px-1 text-xs text-slate-500 dark:text-slate-400">
+    <div class="flex items-center gap-2 font-medium">
+      <span class="inline-flex h-2 w-2 rounded-full bg-indigo-500"></span>
+      <span>Picarr Interactive Mobile Preview</span>
+    </div>
+    <div class="flex items-center gap-1.5">
+      <button onclick="setTheme('light')" class="px-2 py-1 rounded-md hover:bg-slate-200 dark:hover:bg-slate-800 transition">Light</button>
+      <button onclick="setTheme('dark')" class="px-2 py-1 rounded-md hover:bg-slate-200 dark:hover:bg-slate-800 transition">Dark</button>
+      <button onclick="setTheme('system')" class="px-2 py-1 rounded-md hover:bg-slate-200 dark:hover:bg-slate-800 transition">Sys</button>
+    </div>
+  </div>
+
+  <!-- Sleek Mobile Viewport Frame -->
+  <div id="app-frame" class="phone-bezel relative w-full h-full sm:w-[430px] sm:h-[844px] sm:max-h-[92vh] bg-white dark:bg-slate-900 sm:rounded-[2.25rem] sm:border-[8px] sm:border-slate-800 dark:sm:border-slate-700/80 flex flex-col overflow-hidden">
+    <!-- Dynamic App Content injected by render() -->
+    <div id="app" class="flex-1 flex flex-col min-h-0 relative overflow-hidden"></div>
+  </div>
+
+  <script>
+    // =========================================================================
+    // SVG ICONS (Clean Lucide-style inline SVGs)
+    // =========================================================================
+    const icons = {
+      disc: `<svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="3"/></svg>`,
+      library: `<svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>`,
+      layers: `<svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>`,
+      search: `<svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>`,
+      activity: `<svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>`,
+      arrowLeft: `<svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>`,
+      x: `<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`,
+      check: `<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>`,
+      chevronRight: `<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"/></svg>`,
+      chevronDown: `<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>`,
+      edit: `<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>`,
+      alertTriangle: `<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>`,
+      wifi: `<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>`,
+      wifiOff: `<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><line x1="1" y1="1" x2="23" y2="23"/><path d="M16.72 11.06A10.94 10.94 0 0 1 19 12.55"/><path d="M5 12.55a10.94 10.94 0 0 1 5.17-2.39"/><path d="M10.71 5.05A16 16 0 0 1 22.58 9"/><path d="M1.42 9a15.91 15.91 0 0 1 4.7-2.88"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>`,
+      moreVertical: `<svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1"/><circle cx="12" cy="5" r="1"/><circle cx="12" cy="19" r="1"/></svg>`,
+      plus: `<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>`,
+      trash: `<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>`,
+      code: `<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>`,
+      image: `<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>`,
+      refresh: `<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>`,
+      download: `<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>`,
+      upload: `<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>`,
+      lock: `<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>`,
+      folder: `<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>`,
+      externalLink: `<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>`,
+      sparkles: `<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 3l1.912 5.813a2 2 0 0 0 1.275 1.275L21 12l-5.813 1.912a2 2 0 0 0-1.275 1.275L12 21l-1.912-5.813a2 2 0 0 0-1.275-1.275L3 12l5.813-1.912a2 2 0 0 0 1.275-1.275L12 3z"/></svg>`,
+      undo: `<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>`,
+      play: `<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"/></svg>`,
+      pause: `<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>`,
+      info: `<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>`,
+    };
+
+    // UI icons from MusicBrainz Picard (github.com/metabrainz/picard), GPL-2.0-or-later
+    Object.assign(icons, {
+      disc: `<img alt="" class="w-5 h-5 shrink-0 inline-block" src="data:image/svg+xml;base64,PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iVVRGLTgiIHN0YW5kYWxvbmU9Im5vIj8+CjwhLS0gR2VuZXJhdG9yOiBBZG9iZSBJbGx1c3RyYXRvciAxOS4wLjAsIFNWRyBFeHBvcnQgUGx1Zy1JbiAuIFNWRyBWZXJzaW9uOiA2LjAwIEJ1aWxkIDApICAtLT4KCjxzdmcKICAgeG1sbnM6ZGM9Imh0dHA6Ly9wdXJsLm9yZy9kYy9lbGVtZW50cy8xLjEvIgogICB4bWxuczpjYz0iaHR0cDovL2NyZWF0aXZlY29tbW9ucy5vcmcvbnMjIgogICB4bWxuczpyZGY9Imh0dHA6Ly93d3cudzMub3JnLzE5OTkvMDIvMjItcmRmLXN5bnRheC1ucyMiCiAgIHhtbG5zOnN2Zz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciCiAgIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyIKICAgeG1sbnM6c29kaXBvZGk9Imh0dHA6Ly9zb2RpcG9kaS5zb3VyY2Vmb3JnZS5uZXQvRFREL3NvZGlwb2RpLTAuZHRkIgogICB4bWxuczppbmtzY2FwZT0iaHR0cDovL3d3dy5pbmtzY2FwZS5vcmcvbmFtZXNwYWNlcy9pbmtzY2FwZSIKICAgdmVyc2lvbj0iMS4xIgogICBpZD0iQ2FwYV8xIgogICB4PSIwcHgiCiAgIHk9IjBweCIKICAgdmlld0JveD0iMCAwIDYwIDYwIgogICBzdHlsZT0iZW5hYmxlLWJhY2tncm91bmQ6bmV3IDAgMCA2MCA2MDsiCiAgIHhtbDpzcGFjZT0icHJlc2VydmUiCiAgIHNvZGlwb2RpOmRvY25hbWU9ImNvbXBhY3QtZGlzYy0yLnN2ZyIKICAgaW5rc2NhcGU6dmVyc2lvbj0iMC45Mi4xIHIiPjxtZXRhZGF0YQogICAgIGlkPSJtZXRhZGF0YTQ5Ij48cmRmOlJERj48Y2M6V29yawogICAgICAgICByZGY6YWJvdXQ9IiI+PGRjOmZvcm1hdD5pbWFnZS9zdmcreG1sPC9kYzpmb3JtYXQ+PGRjOnR5cGUKICAgICAgICAgICByZGY6cmVzb3VyY2U9Imh0dHA6Ly9wdXJsLm9yZy9kYy9kY21pdHlwZS9TdGlsbEltYWdlIiAvPjxkYzp0aXRsZT48L2RjOnRpdGxlPjwvY2M6V29yaz48L3JkZjpSREY+PC9tZXRhZGF0YT48ZGVmcwogICAgIGlkPSJkZWZzNDciIC8+PHNvZGlwb2RpOm5hbWVkdmlldwogICAgIHBhZ2Vjb2xvcj0iI2ZmZmZmZiIKICAgICBib3JkZXJjb2xvcj0iIzY2NjY2NiIKICAgICBib3JkZXJvcGFjaXR5PSIxIgogICAgIG9iamVjdHRvbGVyYW5jZT0iMTAiCiAgICAgZ3JpZHRvbGVyYW5jZT0iMTAiCiAgICAgZ3VpZGV0b2xlcmFuY2U9IjEwIgogICAgIGlua3NjYXBlOnBhZ2VvcGFjaXR5PSIwIgogICAgIGlua3NjYXBlOnBhZ2VzaGFkb3c9IjIiCiAgICAgaW5rc2NhcGU6d2luZG93LXdpZHRoPSIxMzY2IgogICAgIGlua3NjYXBlOndpbmRvdy1oZWlnaHQ9IjcwOCIKICAgICBpZD0ibmFtZWR2aWV3NDUiCiAgICAgc2hvd2dyaWQ9ImZhbHNlIgogICAgIGlua3NjYXBlOnpvb209IjMuOTMzMzMzMyIKICAgICBpbmtzY2FwZTpjeD0iMjUuMjk2NjEiCiAgICAgaW5rc2NhcGU6Y3k9IjMwIgogICAgIGlua3NjYXBlOndpbmRvdy14PSIwIgogICAgIGlua3NjYXBlOndpbmRvdy15PSIyOCIKICAgICBpbmtzY2FwZTp3aW5kb3ctbWF4aW1pemVkPSIxIgogICAgIGlua3NjYXBlOmN1cnJlbnQtbGF5ZXI9IkNhcGFfMSIgLz48cGF0aAogICAgIHN0eWxlPSJmaWxsOiNjYWUxZTg7ZmlsbC1vcGFjaXR5OjEiCiAgICAgZD0iTTMwLDFDMTMuOTg0LDEsMSwxMy45ODQsMSwzMGMwLDE2LjAxNiwxMi45ODQsMjksMjksMjlzMjktMTIuOTg0LDI5LTI5QzU5LDEzLjk4NCw0Ni4wMTYsMSwzMCwxeiAgIE0zMCwzOWMtNC45NzEsMC05LTQuMDI5LTktOXM0LjAyOS05LDktOXM5LDQuMDI5LDksOVMzNC45NzEsMzksMzAsMzl6IgogICAgIGlkPSJwYXRoMiIgLz48cGF0aAogICAgIHN0eWxlPSJmaWxsOiNiNWM0ZWU7ZmlsbC1vcGFjaXR5OjEiCiAgICAgZD0iTTQuMzczLDE2LjQyNWwxNC44MDgsOC4wOTVjMC41MzQtMC45NzcsMS4yMDgtMS44OTgsMi4wMzUtMi43MjVjMC44MjctMC44MjcsMS43NDktMS41LDIuNzI1LTIuMDM1ICBMMTUuNzM4LDQuNzUzQzEwLjkyNiw3LjQ3Nyw2Ljk3LDExLjUzMyw0LjM3MywxNi40MjV6IgogICAgIGlkPSJwYXRoNCIgLz48cGF0aAogICAgIHN0eWxlPSJmaWxsOiNiNWM0ZWU7ZmlsbC1vcGFjaXR5OjEiCiAgICAgZD0iTTU1LjI1OSw0NC4yNDJMNDAuMTgyLDM2Yy0wLjUzNCwwLjk3Ny0xLjIwOCwxLjg5OC0yLjAzNSwyLjcyNmMtMC44MjcsMC44MjctMS43NDksMS41LTIuNzI2LDIuMDM1ICBsOC4xMzMsMTQuODc3QzQ4LjQ2Miw1My4wMzcsNTIuNTMxLDQ5LjA3LDU1LjI1OSw0NC4yNDJ6IgogICAgIGlkPSJwYXRoNiIgLz48cGF0aAogICAgIHN0eWxlPSJmaWxsOiNGRkZGRkY7IgogICAgIGQ9Ik0zMCwxNWMtOC4yODQsMC0xNSw2LjcxNi0xNSwxNXM2LjcxNiwxNSwxNSwxNXMxNS02LjcxNiwxNS0xNVMzOC4yODQsMTUsMzAsMTV6IE0zMCwzNy41ICBjLTQuMTQyLDAtNy41LTMuMzU4LTcuNS03LjVzMy4zNTgtNy41LDcuNS03LjVzNy41LDMuMzU4LDcuNSw3LjVTMzQuMTQyLDM3LjUsMzAsMzcuNXoiCiAgICAgaWQ9InBhdGg4IiAvPjxwYXRoCiAgICAgc3R5bGU9ImZpbGw6I0U3RUNFRDsiCiAgICAgZD0iTTMwLDE5LjE2N2MtNS45ODMsMC0xMC44MzMsNC44NS0xMC44MzMsMTAuODMzUzI0LjAxNyw0MC44MzMsMzAsNDAuODMzUzQwLjgzMywzNS45ODMsNDAuODMzLDMwICBTMzUuOTgzLDE5LjE2NywzMCwxOS4xNjd6IE0zMCwzNS44MzNjLTMuMjIyLDAtNS44MzMtMi42MTItNS44MzMtNS44MzNzMi42MTItNS44MzMsNS44MzMtNS44MzNzNS44MzMsMi42MTIsNS44MzMsNS44MzMgIFMzMy4yMjIsMzUuODMzLDMwLDM1LjgzM3oiCiAgICAgaWQ9InBhdGgxMCIgLz48cGF0aAogICAgIHN0eWxlPSJmaWxsOiM3MzgzQkY7IgogICAgIGQ9Ik0zMCwwQzEzLjQ1OCwwLDAsMTMuNDU4LDAsMzBzMTMuNDU4LDMwLDMwLDMwczMwLTEzLjQ1OCwzMC0zMFM0Ni41NDIsMCwzMCwweiBNMzAsNTggIEMxNC41NjEsNTgsMiw0NS40MzksMiwzMFMxNC41NjEsMiwzMCwyczI4LDEyLjU2MSwyOCwyOFM0NS40MzksNTgsMzAsNTh6IgogICAgIGlkPSJwYXRoMTIiIC8+PGcKICAgICBpZD0iZzE0IiAvPjxnCiAgICAgaWQ9ImcxNiIgLz48ZwogICAgIGlkPSJnMTgiIC8+PGcKICAgICBpZD0iZzIwIiAvPjxnCiAgICAgaWQ9ImcyMiIgLz48ZwogICAgIGlkPSJnMjQiIC8+PGcKICAgICBpZD0iZzI2IiAvPjxnCiAgICAgaWQ9ImcyOCIgLz48ZwogICAgIGlkPSJnMzAiIC8+PGcKICAgICBpZD0iZzMyIiAvPjxnCiAgICAgaWQ9ImczNCIgLz48ZwogICAgIGlkPSJnMzYiIC8+PGcKICAgICBpZD0iZzM4IiAvPjxnCiAgICAgaWQ9Imc0MCIgLz48ZwogICAgIGlkPSJnNDIiIC8+PC9zdmc+">`,
+      library: `<img alt="" class="w-5 h-5 shrink-0 inline-block" src="data:image/svg+xml;base64,PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iaXNvLTg4NTktMSI/Pg0KPCEtLSBHZW5lcmF0b3I6IEFkb2JlIElsbHVzdHJhdG9yIDE5LjAuMCwgU1ZHIEV4cG9ydCBQbHVnLUluIC4gU1ZHIFZlcnNpb246IDYuMDAgQnVpbGQgMCkgIC0tPg0KPHN2ZyB2ZXJzaW9uPSIxLjEiIGlkPSJDYXBhXzEiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyIgeG1sbnM6eGxpbms9Imh0dHA6Ly93d3cudzMub3JnLzE5OTkveGxpbmsiIHg9IjBweCIgeT0iMHB4Ig0KCSB2aWV3Qm94PSIwIDAgNTggNTgiIHN0eWxlPSJlbmFibGUtYmFja2dyb3VuZDpuZXcgMCAwIDU4IDU4OyIgeG1sOnNwYWNlPSJwcmVzZXJ2ZSI+DQo8cGF0aCBzdHlsZT0iZmlsbDojRUZDRTRBOyIgZD0iTTQ2LjMyNCw1Mi41SDEuNTY1Yy0xLjAzLDAtMS43NzktMC45NzgtMS41MS0xLjk3M2wxMC4xNjYtMjcuODcxDQoJYzAuMTg0LTAuNjgyLDAuODAzLTEuMTU2LDEuNTEtMS4xNTZINTYuNDljMS4wMywwLDEuNTEsMC45ODQsMS41MSwxLjk3M0w0Ny44MzQsNTEuMzQ0QzQ3LjY1LDUyLjAyNiw0Ny4wMzEsNTIuNSw0Ni4zMjQsNTIuNXoiLz4NCjxnPg0KCTxwYXRoIHN0eWxlPSJmaWxsOiNFQkJBMTY7IiBkPSJNNTAuMjY4LDEyLjVIMjVsLTUtN0gxLjczMkMwLjc3Niw1LjUsMCw2LjI3NSwwLDcuMjMyVjQ5Ljk2YzAuMDY5LDAuMDAyLDAuMTM4LDAuMDA2LDAuMjA1LDAuMDENCgkJbDEwLjAxNS0yNy4zMTRjMC4xODQtMC42ODMsMC44MDMtMS4xNTYsMS41MS0xLjE1Nkg1MnYtNy4yNjhDNTIsMTMuMjc1LDUxLjIyNCwxMi41LDUwLjI2OCwxMi41eiIvPg0KPC9nPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjxnPg0KPC9nPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjxnPg0KPC9nPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjxnPg0KPC9nPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjxnPg0KPC9nPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjxnPg0KPC9nPg0KPC9zdmc+DQo=">`,
+      layers: `<img alt="" class="w-5 h-5 shrink-0 inline-block" src="data:image/svg+xml;base64,PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iaXNvLTg4NTktMSI/Pg0KPCEtLSBHZW5lcmF0b3I6IEFkb2JlIElsbHVzdHJhdG9yIDE5LjAuMCwgU1ZHIEV4cG9ydCBQbHVnLUluIC4gU1ZHIFZlcnNpb246IDYuMDAgQnVpbGQgMCkgIC0tPg0KPHN2ZyB2ZXJzaW9uPSIxLjEiIGlkPSJDYXBhXzEiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyIgeG1sbnM6eGxpbms9Imh0dHA6Ly93d3cudzMub3JnLzE5OTkveGxpbmsiIHg9IjBweCIgeT0iMHB4Ig0KCSB2aWV3Qm94PSIwIDAgNTggNTgiIHN0eWxlPSJlbmFibGUtYmFja2dyb3VuZDpuZXcgMCAwIDU4IDU4OyIgeG1sOnNwYWNlPSJwcmVzZXJ2ZSI+DQo8cGF0aCBzdHlsZT0iZmlsbDojRUZDRTRBOyIgZD0iTTQ2LjMyNCw1OEgxLjU2NWMtMS4wMywwLTEuNzc5LTAuOTc4LTEuNTEtMS45NzNsMTAuMTY2LTI3Ljg3MUMxMC40MDUsMjcuNDc0LDExLjAyNCwyNywxMS43MzEsMjcNCglINTYuNDljMS4wMywwLDEuNTEsMC45ODQsMS41MSwxLjk3M0w0Ny44MzQsNTYuODQ0QzQ3LjY1LDU3LjUyNiw0Ny4wMzEsNTgsNDYuMzI0LDU4eiIvPg0KPHBhdGggc3R5bGU9ImZpbGw6I0VCQkExNjsiIGQ9Ik01MC4yNjgsMThINDh2OWg0di03LjI2OEM1MiwxOC43NzUsNTEuMjI0LDE4LDUwLjI2OCwxOHoiLz4NCjxwYXRoIHN0eWxlPSJmaWxsOiNFQkJBMTY7IiBkPSJNNCwxMUgxLjczMkMwLjc3NiwxMSwwLDExLjc3NSwwLDEyLjczMlY1NS40NmMwLjA2OSwwLjAwMiwwLjEzOCwwLjAwNiwwLjIwNSwwLjAxTDQsNDUuMTIyVjExeiIvPg0KPHBhdGggc3R5bGU9ImZpbGw6I0Y0RUZEQzsiIGQ9Ik0xMC4yMjEsMjguMTU2QzEwLjQwNSwyNy40NzQsMTEuMDI0LDI3LDExLjczMSwyN2gySDQ4VjE1VjBIMzNIMTB2MjguNzYxTDEwLjIyMSwyOC4xNTZ6Ii8+DQo8Zz4NCgk8cGF0aCBzdHlsZT0iZmlsbDojQ0VDOUFFOyIgZD0iTTE3LDE2aDI0YzAuNTUyLDAsMS0wLjQ0NywxLTFzLTAuNDQ4LTEtMS0xSDE3Yy0wLjU1MiwwLTEsMC40NDctMSwxUzE2LjQ0OCwxNiwxNywxNnoiLz4NCgk8cGF0aCBzdHlsZT0iZmlsbDojQ0VDOUFFOyIgZD0iTTE3LDloMTBjMC41NTIsMCwxLTAuNDQ3LDEtMXMtMC40NDgtMS0xLTFIMTdjLTAuNTUyLDAtMSwwLjQ0Ny0xLDFTMTYuNDQ4LDksMTcsOXoiLz4NCgk8cGF0aCBzdHlsZT0iZmlsbDojQ0VDOUFFOyIgZD0iTTQxLDIxSDE3Yy0wLjU1MiwwLTEsMC40NDctMSwxczAuNDQ4LDEsMSwxaDI0YzAuNTUyLDAsMS0wLjQ0NywxLTFTNDEuNTUyLDIxLDQxLDIxeiIvPg0KPC9nPg0KPHBvbHlnb24gc3R5bGU9ImZpbGw6I0NFQzlBRTsiIHBvaW50cz0iMTAsMjguNzYxIDEwLDIgNywyIDcsMzYuOTg2ICIvPg0KPHBvbHlnb24gc3R5bGU9ImZpbGw6I0QxQkY4NjsiIHBvaW50cz0iNywzNi45ODYgNyw0IDQsNCA0LDQ1LjIxMSAiLz4NCjxnPg0KPC9nPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjxnPg0KPC9nPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjxnPg0KPC9nPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjxnPg0KPC9nPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjxnPg0KPC9nPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjwvc3ZnPg0K">`,
+      search: `<img alt="" class="w-5 h-5 shrink-0 inline-block" src="data:image/svg+xml;base64,PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iVVRGLTgiIHN0YW5kYWxvbmU9Im5vIj8+CjwhLS0gR2VuZXJhdG9yOiBBZG9iZSBJbGx1c3RyYXRvciAxOS4wLjAsIFNWRyBFeHBvcnQgUGx1Zy1JbiAuIFNWRyBWZXJzaW9uOiA2LjAwIEJ1aWxkIDApICAtLT4KCjxzdmcKICAgeG1sbnM6ZGM9Imh0dHA6Ly9wdXJsLm9yZy9kYy9lbGVtZW50cy8xLjEvIgogICB4bWxuczpjYz0iaHR0cDovL2NyZWF0aXZlY29tbW9ucy5vcmcvbnMjIgogICB4bWxuczpyZGY9Imh0dHA6Ly93d3cudzMub3JnLzE5OTkvMDIvMjItcmRmLXN5bnRheC1ucyMiCiAgIHhtbG5zOnN2Zz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciCiAgIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyIKICAgeG1sbnM6c29kaXBvZGk9Imh0dHA6Ly9zb2RpcG9kaS5zb3VyY2Vmb3JnZS5uZXQvRFREL3NvZGlwb2RpLTAuZHRkIgogICB4bWxuczppbmtzY2FwZT0iaHR0cDovL3d3dy5pbmtzY2FwZS5vcmcvbmFtZXNwYWNlcy9pbmtzY2FwZSIKICAgdmVyc2lvbj0iMS4xIgogICBpZD0iQ2FwYV8xIgogICB4PSIwcHgiCiAgIHk9IjBweCIKICAgdmlld0JveD0iMCAwIDUyLjk2NiA1Mi45NjYiCiAgIHN0eWxlPSJlbmFibGUtYmFja2dyb3VuZDpuZXcgMCAwIDUyLjk2NiA1Mi45NjY7IgogICB4bWw6c3BhY2U9InByZXNlcnZlIgogICBzb2RpcG9kaTpkb2NuYW1lPSJzZWFyY2guc3ZnIgogICBpbmtzY2FwZTp2ZXJzaW9uPSIwLjkyLjEgciI+PG1ldGFkYXRhCiAgICAgaWQ9Im1ldGFkYXRhNDUiPjxyZGY6UkRGPjxjYzpXb3JrCiAgICAgICAgIHJkZjphYm91dD0iIj48ZGM6Zm9ybWF0PmltYWdlL3N2Zyt4bWw8L2RjOmZvcm1hdD48ZGM6dHlwZQogICAgICAgICAgIHJkZjpyZXNvdXJjZT0iaHR0cDovL3B1cmwub3JnL2RjL2RjbWl0eXBlL1N0aWxsSW1hZ2UiIC8+PC9jYzpXb3JrPjwvcmRmOlJERj48L21ldGFkYXRhPjxkZWZzCiAgICAgaWQ9ImRlZnM0MyIgLz48c29kaXBvZGk6bmFtZWR2aWV3CiAgICAgcGFnZWNvbG9yPSIjZmZmZmZmIgogICAgIGJvcmRlcmNvbG9yPSIjNjY2NjY2IgogICAgIGJvcmRlcm9wYWNpdHk9IjEiCiAgICAgb2JqZWN0dG9sZXJhbmNlPSIxMCIKICAgICBncmlkdG9sZXJhbmNlPSIxMCIKICAgICBndWlkZXRvbGVyYW5jZT0iMTAiCiAgICAgaW5rc2NhcGU6cGFnZW9wYWNpdHk9IjAiCiAgICAgaW5rc2NhcGU6cGFnZXNoYWRvdz0iMiIKICAgICBpbmtzY2FwZTp3aW5kb3ctd2lkdGg9Ijg3NyIKICAgICBpbmtzY2FwZTp3aW5kb3ctaGVpZ2h0PSI0ODAiCiAgICAgaWQ9Im5hbWVkdmlldzQxIgogICAgIHNob3dncmlkPSJmYWxzZSIKICAgICBpbmtzY2FwZTp6b29tPSI0LjQ1NTY4ODYiCiAgICAgaW5rc2NhcGU6Y3g9IjI2LjQ4MyIKICAgICBpbmtzY2FwZTpjeT0iMjYuNDgzIgogICAgIGlua3NjYXBlOndpbmRvdy14PSIwIgogICAgIGlua3NjYXBlOndpbmRvdy15PSIyOCIKICAgICBpbmtzY2FwZTp3aW5kb3ctbWF4aW1pemVkPSIwIgogICAgIGlua3NjYXBlOmN1cnJlbnQtbGF5ZXI9IkNhcGFfMSIgLz48Y2lyY2xlCiAgICAgc3R5bGU9ImZpbGw6I2I0ZGJlNTtmaWxsLW9wYWNpdHk6MSIKICAgICBjeD0iMjEuOTgzIgogICAgIGN5PSIyMSIKICAgICByPSIyMCIKICAgICBpZD0iY2lyY2xlMiIgLz48bGluZQogICAgIHN0eWxlPSJmaWxsOm5vbmU7c3Ryb2tlOiM1NTYwODA7c3Ryb2tlLXdpZHRoOjI7c3Ryb2tlLWxpbmVjYXA6cm91bmQ7c3Ryb2tlLW1pdGVybGltaXQ6MTA7IgogICAgIHgxPSIzNS40MzciCiAgICAgeTE9IjM1Ljc5OCIKICAgICB4Mj0iNTAuOTgzIgogICAgIHkyPSI1MS45NjYiCiAgICAgaWQ9ImxpbmU0IiAvPjxwYXRoCiAgICAgc3R5bGU9ImZpbGw6IzU1NjA4MDsiCiAgICAgZD0iTTIxLjk4Myw0MmMtMTEuNTgsMC0yMS05LjQyLTIxLTIxczkuNDItMjEsMjEtMjFzMjEsOS40MiwyMSwyMVMzMy41NjIsNDIsMjEuOTgzLDQyeiBNMjEuOTgzLDIgIGMtMTAuNDc3LDAtMTksOC41MjMtMTksMTlzOC41MjMsMTksMTksMTlzMTktOC41MjMsMTktMTlTMzIuNDU5LDIsMjEuOTgzLDJ6IgogICAgIGlkPSJwYXRoOCIgLz48ZwogICAgIGlkPSJnMTAiIC8+PGcKICAgICBpZD0iZzEyIiAvPjxnCiAgICAgaWQ9ImcxNCIgLz48ZwogICAgIGlkPSJnMTYiIC8+PGcKICAgICBpZD0iZzE4IiAvPjxnCiAgICAgaWQ9ImcyMCIgLz48ZwogICAgIGlkPSJnMjIiIC8+PGcKICAgICBpZD0iZzI0IiAvPjxnCiAgICAgaWQ9ImcyNiIgLz48ZwogICAgIGlkPSJnMjgiIC8+PGcKICAgICBpZD0iZzMwIiAvPjxnCiAgICAgaWQ9ImczMiIgLz48ZwogICAgIGlkPSJnMzQiIC8+PGcKICAgICBpZD0iZzM2IiAvPjxnCiAgICAgaWQ9ImczOCIgLz48L3N2Zz4=">`,
+      edit: `<img alt="" class="w-5 h-5 shrink-0 inline-block" src="data:image/svg+xml;base64,PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iaXNvLTg4NTktMSI/Pg0KPCEtLSBHZW5lcmF0b3I6IEFkb2JlIElsbHVzdHJhdG9yIDE5LjAuMCwgU1ZHIEV4cG9ydCBQbHVnLUluIC4gU1ZHIFZlcnNpb246IDYuMDAgQnVpbGQgMCkgIC0tPg0KPHN2ZyB2ZXJzaW9uPSIxLjEiIGlkPSJDYXBhXzEiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyIgeG1sbnM6eGxpbms9Imh0dHA6Ly93d3cudzMub3JnLzE5OTkveGxpbmsiIHg9IjBweCIgeT0iMHB4Ig0KCSB2aWV3Qm94PSIwIDAgNTUuNTY4IDU1LjU2OCIgc3R5bGU9ImVuYWJsZS1iYWNrZ3JvdW5kOm5ldyAwIDAgNTUuNTY4IDU1LjU2ODsiIHhtbDpzcGFjZT0icHJlc2VydmUiPg0KPHBhdGggc3R5bGU9ImZpbGw6I0UzQ0RBNDsiIGQ9Ik00NC40NzIsMC43ODRIMzEuMjk0TDYuODQ4LDI1LjE1MWwyMy43MzQsMjMuNzg1TDU1LDI0LjU5OVYxMS4yODhMNDQuNDcyLDAuNzg0eiBNNDMuMDE1LDE1LjY1NA0KCWMtMS42MjEsMC0yLjkzNS0xLjMxNC0yLjkzNS0yLjkzNXMxLjMxNC0yLjkzNSwyLjkzNS0yLjkzNWMxLjYyMSwwLDIuOTM1LDEuMzE0LDIuOTM1LDIuOTM1UzQ0LjYzNiwxNS42NTQsNDMuMDE1LDE1LjY1NHoiLz4NCjxwb2x5Z29uIHN0eWxlPSJmaWxsOiNDQkI4OTU7IiBwb2ludHM9IjYuODc3LDI1LjEzOCAxLDMwLjk5OSAyNC43MzQsNTQuNzg0IDMwLjYzNyw0OC44OTggIi8+DQo8cGF0aCBzdHlsZT0iZmlsbDojQkZBMzgwOyIgZD0iTTQzLjAxNSw5Ljc4NGMxLjYyMSwwLDIuOTM1LDEuMzE0LDIuOTM1LDIuOTM1cy0xLjMxNCwyLjkzNS0yLjkzNSwyLjkzNQ0KCWMtMS42MjEsMC0yLjkzNS0xLjMxNC0yLjkzNS0yLjkzNVM0MS4zOTQsOS43ODQsNDMuMDE1LDkuNzg0IE00My4wMTUsNS43ODRjLTMuODI0LDAtNi45MzUsMy4xMTEtNi45MzUsNi45MzUNCglzMy4xMTEsNi45MzUsNi45MzUsNi45MzVjMy44MjQsMCw2LjkzNS0zLjExMSw2LjkzNS02LjkzNVM0Ni44MzksNS43ODQsNDMuMDE1LDUuNzg0TDQzLjAxNSw1Ljc4NHoiLz4NCjxwYXRoIHN0eWxlPSJmaWxsOiNENzVBNEE7IiBkPSJNNTMuODY2LDI2LjI4NGMtMC4wNy0wLjEyMS0wLjE2MS0wLjIyLTAuMjY2LTAuMjk5bC0xLjQxMiwxLjM5OA0KCWMwLjUyNiwwLjk4Myw0LjIyLDguNTc4LTIuODk1LDE1LjY5NGMtMi43NDEsMi43MzktOS4xMjgsMy44OTUtMTMuOTEyLDEuMTcyYy00LjgxMi0yLjczOC02LjM3OC04LjQ5Ny00LjQxMi0xNi4yMTgNCgljMC4xMzctMC41MzUtMC4xODctMS4wOC0wLjcyMi0xLjIxNmMtMC41MzctMC4xNDMtMS4wNzksMC4xODctMS4yMTYsMC43MjJjLTIuOTgsMTEuNzAzLDIuMDc5LDE2LjU4Myw1LjM2LDE4LjQ1DQoJYzIuMTQzLDEuMjE5LDQuNjk1LDEuODA5LDcuMjE1LDEuODA4YzMuNTAxLDAsNi45MzUtMS4xMzgsOS4xMDEtMy4zMDRDNTkuMjc1LDM1LjkyMyw1My45MjEsMjYuMzgsNTMuODY2LDI2LjI4NHoiLz4NCjxwYXRoIHN0eWxlPSJmaWxsOiNENzVBNEE7IiBkPSJNNDMuNzY0LDE1LjU0NmMwLjY5OC0wLjE4NSwxLjI5OS0wLjYxLDEuNjktMS4xOTVMNDIuNiwxMS45ODQNCglDMjIuMjUxLTMuMjc4LDAuNjM2LDExLjgxNiwwLjQxOSwxMS45NzFjLTAuNDQ5LDAuMzItMC41NTQsMC45NDUtMC4yMzIsMS4zOTVzMC45NDYsMC41NTQsMS4zOTUsMC4yMzINCgljMC4yMDMtMC4xNDUsMjAuNjI3LTE0LjQwOSwzOS43OC0wLjA0NEw0My43NjQsMTUuNTQ2eiIvPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjxnPg0KPC9nPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjxnPg0KPC9nPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjxnPg0KPC9nPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjxnPg0KPC9nPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjxnPg0KPC9nPg0KPC9zdmc+DQo=">`,
+      trash: `<img alt="" class="w-5 h-5 shrink-0 inline-block" src="data:image/svg+xml;base64,PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iaXNvLTg4NTktMSI/Pg0KPCEtLSBHZW5lcmF0b3I6IEFkb2JlIElsbHVzdHJhdG9yIDE5LjAuMCwgU1ZHIEV4cG9ydCBQbHVnLUluIC4gU1ZHIFZlcnNpb246IDYuMDAgQnVpbGQgMCkgIC0tPg0KPHN2ZyB2ZXJzaW9uPSIxLjEiIGlkPSJDYXBhXzEiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyIgeG1sbnM6eGxpbms9Imh0dHA6Ly93d3cudzMub3JnLzE5OTkveGxpbmsiIHg9IjBweCIgeT0iMHB4Ig0KCSB2aWV3Qm94PSIwIDAgNTAgNTAiIHN0eWxlPSJlbmFibGUtYmFja2dyb3VuZDpuZXcgMCAwIDUwIDUwOyIgeG1sOnNwYWNlPSJwcmVzZXJ2ZSI+DQo8Y2lyY2xlIHN0eWxlPSJmaWxsOiNENzVBNEE7IiBjeD0iMjUiIGN5PSIyNSIgcj0iMjUiLz4NCjxwb2x5bGluZSBzdHlsZT0iZmlsbDpub25lO3N0cm9rZTojRkZGRkZGO3N0cm9rZS13aWR0aDoyO3N0cm9rZS1saW5lY2FwOnJvdW5kO3N0cm9rZS1taXRlcmxpbWl0OjEwOyIgcG9pbnRzPSIxNiwzNCAyNSwyNSAzNCwxNiANCgkiLz4NCjxwb2x5bGluZSBzdHlsZT0iZmlsbDpub25lO3N0cm9rZTojRkZGRkZGO3N0cm9rZS13aWR0aDoyO3N0cm9rZS1saW5lY2FwOnJvdW5kO3N0cm9rZS1taXRlcmxpbWl0OjEwOyIgcG9pbnRzPSIxNiwxNiAyNSwyNSAzNCwzNCANCgkiLz4NCjxnPg0KPC9nPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjxnPg0KPC9nPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjxnPg0KPC9nPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjxnPg0KPC9nPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjxnPg0KPC9nPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjwvc3ZnPg0K">`,
+      refresh: `<img alt="" class="w-5 h-5 shrink-0 inline-block" src="data:image/svg+xml;base64,PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iaXNvLTg4NTktMSI/Pg0KPCEtLSBHZW5lcmF0b3I6IEFkb2JlIElsbHVzdHJhdG9yIDE5LjAuMCwgU1ZHIEV4cG9ydCBQbHVnLUluIC4gU1ZHIFZlcnNpb246IDYuMDAgQnVpbGQgMCkgIC0tPg0KPHN2ZyB2ZXJzaW9uPSIxLjEiIGlkPSJMYXllcl8xIiB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHhtbG5zOnhsaW5rPSJodHRwOi8vd3d3LnczLm9yZy8xOTk5L3hsaW5rIiB4PSIwcHgiIHk9IjBweCINCgkgdmlld0JveD0iMCAwIDI1OS4yNDQgMjU5LjI0NCIgc3R5bGU9ImVuYWJsZS1iYWNrZ3JvdW5kOm5ldyAwIDAgMjU5LjI0NCAyNTkuMjQ0OyIgeG1sOnNwYWNlPSJwcmVzZXJ2ZSI+DQo8Zz4NCgk8cGF0aCBzdHlsZT0iZmlsbDojM0RCMzlFOyIgZD0iTTI0OC4zNDgsMTI5LjNoLTE1Ljg0OUMyMzIuNDEsNjUuMjc3LDE4MC44MzEsMTMuMzk0LDExNy4yMDIsMTMuMzk0DQoJCWMtMzEuODQxLDAtNjAuNjYxLDEyLjk5OC04MS41MzQsMzMuOTk2QzE0LjAxNyw2OC41NDksMC4yNSw5Ny4wOTIsMC4wMzYsMTI5LjNIMGwwLjAxOCwwLjMzMUwwLDEzMC4wMzNoMC4wMzYNCgkJYzAuMzkzLDYzLjg1Myw1MS43NTgsMTE1LjgxNiwxMTUuMTksMTE1LjgxNmMzMS44NDEsMCw2MC42NjEtMTMuMDA3LDgxLjUzNC0zNC4wNDlsLTI1Ljg1Mi0yNC45MzENCgkJYy0xNC4xNzgsMTQuMzAzLTM0LjA1OCwyMy4wMjctNTUuNjgyLDIzLjEzNWMtNDQuNDAxLDAuMjA2LTc5LjIwMS0zNi40OS03OS4yMDEtODAuMTIyYy0wLjEwNy0yMi44OTMsMTAuMDkyLTQyLjkwOCwyNS40ODYtNTcuNTk1DQoJCWMxNC4xODYtMTQuMjg1LDM0LjA1OC0yMy4wMDEsNTUuNjkxLTIzLjEwOGM0NC40MS0wLjIwNiw3OS4yMDEsMzYuNDQ1LDc5LjIwMSw3OS45OTd2MC4xMjVoLTE1LjY2MQ0KCQljLTkuNzA4LDAtMTMuNjY4LDYuNDk5LTguODE0LDE0LjQxbDMzLjc5OSwzMy40MzNjNy43MzIsNy43MzIsOS45NjcsNy42NjEsMTcuNjQ2LDBsMzMuNzk5LTMzLjQzMw0KCQlDMjYyLjAyNSwxMzUuNzgxLDI1OC4wNTYsMTI5LjMsMjQ4LjM0OCwxMjkuM3oiLz4NCjwvZz4NCjxnPg0KPC9nPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjxnPg0KPC9nPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjxnPg0KPC9nPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjxnPg0KPC9nPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjxnPg0KPC9nPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjwvc3ZnPg0K">`,
+      play: `<img alt="" class="w-5 h-5 shrink-0 inline-block" src="data:image/svg+xml;base64,PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iVVRGLTgiIHN0YW5kYWxvbmU9Im5vIj8+CjwhLS0gR2VuZXJhdG9yOiBBZG9iZSBJbGx1c3RyYXRvciAxOS4wLjAsIFNWRyBFeHBvcnQgUGx1Zy1JbiAuIFNWRyBWZXJzaW9uOiA2LjAwIEJ1aWxkIDApICAtLT4KCjxzdmcKICAgeG1sbnM6ZGM9Imh0dHA6Ly9wdXJsLm9yZy9kYy9lbGVtZW50cy8xLjEvIgogICB4bWxuczpjYz0iaHR0cDovL2NyZWF0aXZlY29tbW9ucy5vcmcvbnMjIgogICB4bWxuczpyZGY9Imh0dHA6Ly93d3cudzMub3JnLzE5OTkvMDIvMjItcmRmLXN5bnRheC1ucyMiCiAgIHhtbG5zOnN2Zz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciCiAgIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyIKICAgeG1sbnM6c29kaXBvZGk9Imh0dHA6Ly9zb2RpcG9kaS5zb3VyY2Vmb3JnZS5uZXQvRFREL3NvZGlwb2RpLTAuZHRkIgogICB4bWxuczppbmtzY2FwZT0iaHR0cDovL3d3dy5pbmtzY2FwZS5vcmcvbmFtZXNwYWNlcy9pbmtzY2FwZSIKICAgdmVyc2lvbj0iMS4xIgogICBpZD0iQ2FwYV8xIgogICB4PSIwcHgiCiAgIHk9IjBweCIKICAgdmlld0JveD0iMCAwIDU4IDU4IgogICBzdHlsZT0iZW5hYmxlLWJhY2tncm91bmQ6bmV3IDAgMCA1OCA1ODsiCiAgIHhtbDpzcGFjZT0icHJlc2VydmUiCiAgIHNvZGlwb2RpOmRvY25hbWU9InBsYXktYnV0dG9uLnN2ZyIKICAgaW5rc2NhcGU6ZXhwb3J0LWZpbGVuYW1lPSIvaG9tZS9waHcvZGV2ZWwvbXVzaWNicmFpbnovcGljYXJkL3Jlc291cmNlcy9pbWctc3JjL3BsYXktYnV0dG9uLnBuZyIKICAgaW5rc2NhcGU6ZXhwb3J0LXhkcGk9IjI2LjQ4IgogICBpbmtzY2FwZTpleHBvcnQteWRwaT0iMjYuNDgiCiAgIGlua3NjYXBlOnZlcnNpb249IjAuOTIuNCA1ZGE2ODljMzEzLCAyMDE5LTAxLTE0Ij48bWV0YWRhdGEKICAgaWQ9Im1ldGFkYXRhNDUiPjxyZGY6UkRGPjxjYzpXb3JrCiAgICAgICByZGY6YWJvdXQ9IiI+PGRjOmZvcm1hdD5pbWFnZS9zdmcreG1sPC9kYzpmb3JtYXQ+PGRjOnR5cGUKICAgICAgICAgcmRmOnJlc291cmNlPSJodHRwOi8vcHVybC5vcmcvZGMvZGNtaXR5cGUvU3RpbGxJbWFnZSIgLz48L2NjOldvcms+PC9yZGY6UkRGPjwvbWV0YWRhdGE+PGRlZnMKICAgaWQ9ImRlZnM0MyIgLz48c29kaXBvZGk6bmFtZWR2aWV3CiAgIHBhZ2Vjb2xvcj0iI2ZmZmZmZiIKICAgYm9yZGVyY29sb3I9IiM2NjY2NjYiCiAgIGJvcmRlcm9wYWNpdHk9IjEiCiAgIG9iamVjdHRvbGVyYW5jZT0iMTAiCiAgIGdyaWR0b2xlcmFuY2U9IjEwIgogICBndWlkZXRvbGVyYW5jZT0iMTAiCiAgIGlua3NjYXBlOnBhZ2VvcGFjaXR5PSIwIgogICBpbmtzY2FwZTpwYWdlc2hhZG93PSIyIgogICBpbmtzY2FwZTp3aW5kb3ctd2lkdGg9IjE5MjAiCiAgIGlua3NjYXBlOndpbmRvdy1oZWlnaHQ9IjEwMTYiCiAgIGlkPSJuYW1lZHZpZXc0MSIKICAgc2hvd2dyaWQ9ImZhbHNlIgogICBpbmtzY2FwZTp6b29tPSI0LjA2ODk2NTUiCiAgIGlua3NjYXBlOmN4PSIyOS40OTE1MjUiCiAgIGlua3NjYXBlOmN5PSIyOSIKICAgaW5rc2NhcGU6d2luZG93LXg9IjAiCiAgIGlua3NjYXBlOndpbmRvdy15PSIyNyIKICAgaW5rc2NhcGU6d2luZG93LW1heGltaXplZD0iMSIKICAgaW5rc2NhcGU6Y3VycmVudC1sYXllcj0iQ2FwYV8xIiAvPgo8Y2lyY2xlCiAgIHN0eWxlPSJmaWxsOiNFQkJBMTY7IgogICBjeD0iMjkiCiAgIGN5PSIyOSIKICAgcj0iMjkiCiAgIGlkPSJjaXJjbGUyIiAvPgo8ZwogICBpZD0iZzgiPgoJPHBvbHlnb24KICAgc3R5bGU9ImZpbGw6I0ZGRkZGRjsiCiAgIHBvaW50cz0iNDQsMjkgMjIsNDQgMjIsMjkuMjczIDIyLDE0ICAiCiAgIGlkPSJwb2x5Z29uNCIgLz4KCTxwYXRoCiAgIHN0eWxlPSJmaWxsOiNGRkZGRkY7IgogICBkPSJNMjIsNDVjLTAuMTYsMC0wLjMyMS0wLjAzOC0wLjQ2Ny0wLjExNkMyMS4yMDUsNDQuNzExLDIxLDQ0LjM3MSwyMSw0NFYxNCAgIGMwLTAuMzcxLDAuMjA1LTAuNzExLDAuNTMzLTAuODg0YzAuMzI4LTAuMTc0LDAuNzI0LTAuMTUsMS4wMzEsMC4wNThsMjIsMTVDNDQuODM2LDI4LjM2LDQ1LDI4LjY2OSw0NSwyOXMtMC4xNjQsMC42NC0wLjQzNywwLjgyNiAgIGwtMjIsMTVDMjIuMzk0LDQ0Ljk0MSwyMi4xOTcsNDUsMjIsNDV6IE0yMywxNS44OTN2MjYuMjE1TDQyLjIyNSwyOUwyMywxNS44OTN6IgogICBpZD0icGF0aDYiIC8+CjwvZz4KPGcKICAgaWQ9ImcxMCI+CjwvZz4KPGcKICAgaWQ9ImcxMiI+CjwvZz4KPGcKICAgaWQ9ImcxNCI+CjwvZz4KPGcKICAgaWQ9ImcxNiI+CjwvZz4KPGcKICAgaWQ9ImcxOCI+CjwvZz4KPGcKICAgaWQ9ImcyMCI+CjwvZz4KPGcKICAgaWQ9ImcyMiI+CjwvZz4KPGcKICAgaWQ9ImcyNCI+CjwvZz4KPGcKICAgaWQ9ImcyNiI+CjwvZz4KPGcKICAgaWQ9ImcyOCI+CjwvZz4KPGcKICAgaWQ9ImczMCI+CjwvZz4KPGcKICAgaWQ9ImczMiI+CjwvZz4KPGcKICAgaWQ9ImczNCI+CjwvZz4KPGcKICAgaWQ9ImczNiI+CjwvZz4KPGcKICAgaWQ9ImczOCI+CjwvZz4KPC9zdmc+">`,
+      pause: `<img alt="" class="w-5 h-5 shrink-0 inline-block" src="data:image/svg+xml;base64,PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iaXNvLTg4NTktMSI/Pg0KPCEtLSBHZW5lcmF0b3I6IEFkb2JlIElsbHVzdHJhdG9yIDE5LjAuMCwgU1ZHIEV4cG9ydCBQbHVnLUluIC4gU1ZHIFZlcnNpb246IDYuMDAgQnVpbGQgMCkgIC0tPg0KPHN2ZyB2ZXJzaW9uPSIxLjEiIGlkPSJDYXBhXzEiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyIgeG1sbnM6eGxpbms9Imh0dHA6Ly93d3cudzMub3JnLzE5OTkveGxpbmsiIHg9IjBweCIgeT0iMHB4Ig0KCSB2aWV3Qm94PSIwIDAgNTggNTgiIHN0eWxlPSJlbmFibGUtYmFja2dyb3VuZDpuZXcgMCAwIDU4IDU4OyIgeG1sOnNwYWNlPSJwcmVzZXJ2ZSI+DQo8Y2lyY2xlIHN0eWxlPSJmaWxsOiNDN0NBQzc7IiBjeD0iMjkiIGN5PSIyOSIgcj0iMjkiLz4NCjxnPg0KCTxyZWN0IHg9IjMzIiB5PSIxNCIgc3R5bGU9ImZpbGw6I0ZGRkZGRjsiIHdpZHRoPSI2IiBoZWlnaHQ9IjMwIi8+DQoJPHBhdGggc3R5bGU9ImZpbGw6I0ZGRkZGRjsiIGQ9Ik00MCw0NWgtOFYxM2g4VjQ1eiBNMzQsNDNoNFYxNWgtNFY0M3oiLz4NCjwvZz4NCjxnPg0KCTxyZWN0IHg9IjE5IiB5PSIxNCIgc3R5bGU9ImZpbGw6I0ZGRkZGRjsiIHdpZHRoPSI2IiBoZWlnaHQ9IjMwIi8+DQoJPHBhdGggc3R5bGU9ImZpbGw6I0ZGRkZGRjsiIGQ9Ik0yNiw0NWgtOFYxM2g4VjQ1eiBNMjAsNDNoNFYxNWgtNFY0M3oiLz4NCjwvZz4NCjxnPg0KPC9nPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjxnPg0KPC9nPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjxnPg0KPC9nPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjxnPg0KPC9nPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjxnPg0KPC9nPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjwvc3ZnPg0K">`,
+      folder: `<img alt="" class="w-5 h-5 shrink-0 inline-block" src="data:image/svg+xml;base64,PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iaXNvLTg4NTktMSI/Pg0KPCEtLSBHZW5lcmF0b3I6IEFkb2JlIElsbHVzdHJhdG9yIDE5LjAuMCwgU1ZHIEV4cG9ydCBQbHVnLUluIC4gU1ZHIFZlcnNpb246IDYuMDAgQnVpbGQgMCkgIC0tPg0KPHN2ZyB2ZXJzaW9uPSIxLjEiIGlkPSJDYXBhXzEiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyIgeG1sbnM6eGxpbms9Imh0dHA6Ly93d3cudzMub3JnLzE5OTkveGxpbmsiIHg9IjBweCIgeT0iMHB4Ig0KCSB2aWV3Qm94PSIwIDAgNTggNTgiIHN0eWxlPSJlbmFibGUtYmFja2dyb3VuZDpuZXcgMCAwIDU4IDU4OyIgeG1sOnNwYWNlPSJwcmVzZXJ2ZSI+DQo8cGF0aCBzdHlsZT0iZmlsbDojRUZDRTRBOyIgZD0iTTQ2LjMyNCw1Mi41SDEuNTY1Yy0xLjAzLDAtMS43NzktMC45NzgtMS41MS0xLjk3M2wxMC4xNjYtMjcuODcxDQoJYzAuMTg0LTAuNjgyLDAuODAzLTEuMTU2LDEuNTEtMS4xNTZINTYuNDljMS4wMywwLDEuNTEsMC45ODQsMS41MSwxLjk3M0w0Ny44MzQsNTEuMzQ0QzQ3LjY1LDUyLjAyNiw0Ny4wMzEsNTIuNSw0Ni4zMjQsNTIuNXoiLz4NCjxnPg0KCTxwYXRoIHN0eWxlPSJmaWxsOiNFQkJBMTY7IiBkPSJNNTAuMjY4LDEyLjVIMjVsLTUtN0gxLjczMkMwLjc3Niw1LjUsMCw2LjI3NSwwLDcuMjMyVjQ5Ljk2YzAuMDY5LDAuMDAyLDAuMTM4LDAuMDA2LDAuMjA1LDAuMDENCgkJbDEwLjAxNS0yNy4zMTRjMC4xODQtMC42ODMsMC44MDMtMS4xNTYsMS41MS0xLjE1Nkg1MnYtNy4yNjhDNTIsMTMuMjc1LDUxLjIyNCwxMi41LDUwLjI2OCwxMi41eiIvPg0KPC9nPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjxnPg0KPC9nPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjxnPg0KPC9nPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjxnPg0KPC9nPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjxnPg0KPC9nPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjxnPg0KPC9nPg0KPC9zdmc+DQo=">`,
+      alertTriangle: `<img alt="" class="w-5 h-5 shrink-0 inline-block" src="data:image/svg+xml;base64,PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0idXRmLTgiPz4KPCEtLSBHZW5lcmF0b3I6IEFkb2JlIElsbHVzdHJhdG9yIDI2LjAuMywgU1ZHIEV4cG9ydCBQbHVnLUluIC4gU1ZHIFZlcnNpb246IDYuMDAgQnVpbGQgMCkgIC0tPgo8c3ZnIHZlcnNpb249IjEuMSIKCSBpZD0iQ2FwYV8xIiBzb2RpcG9kaTpkb2NuYW1lPSJtaW51cy5zdmciIHhtbG5zOmNjPSJodHRwOi8vY3JlYXRpdmVjb21tb25zLm9yZy9ucyMiIHhtbG5zOmRjPSJodHRwOi8vcHVybC5vcmcvZGMvZWxlbWVudHMvMS4xLyIgeG1sbnM6aW5rc2NhcGU9Imh0dHA6Ly93d3cuaW5rc2NhcGUub3JnL25hbWVzcGFjZXMvaW5rc2NhcGUiIHhtbG5zOnJkZj0iaHR0cDovL3d3dy53My5vcmcvMTk5OS8wMi8yMi1yZGYtc3ludGF4LW5zIyIgeG1sbnM6c29kaXBvZGk9Imh0dHA6Ly9zb2RpcG9kaS5zb3VyY2Vmb3JnZS5uZXQvRFREL3NvZGlwb2RpLTAuZHRkIiB4bWxuczpzdmc9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIgoJIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyIgeG1sbnM6eGxpbms9Imh0dHA6Ly93d3cudzMub3JnLzE5OTkveGxpbmsiIHg9IjBweCIgeT0iMHB4IiB2aWV3Qm94PSIwIDAgNTAgNTAiCgkgc3R5bGU9ImVuYWJsZS1iYWNrZ3JvdW5kOm5ldyAwIDAgNTAgNTA7IiB4bWw6c3BhY2U9InByZXNlcnZlIj4KPHN0eWxlIHR5cGU9InRleHQvY3NzIj4KCS5zdDB7ZmlsbDojRkY1NTU1O30KCS5zdDF7ZmlsbDojRkZGRkZGO30KCS5zdDJ7ZmlsbDpub25lO3N0cm9rZTojRkZGRkZGO3N0cm9rZS13aWR0aDozO3N0cm9rZS1saW5lY2FwOnJvdW5kO3N0cm9rZS1saW5lam9pbjpyb3VuZDtzdHJva2UtbWl0ZXJsaW1pdDoxMDt9Cjwvc3R5bGU+Cjxzb2RpcG9kaTpuYW1lZHZpZXcgIGJvcmRlcmNvbG9yPSIjNjY2NjY2IiBib3JkZXJvcGFjaXR5PSIxIiBncmlkdG9sZXJhbmNlPSIxMCIgZ3VpZGV0b2xlcmFuY2U9IjEwIiBpZD0ibmFtZWR2aWV3MzciIGlua3NjYXBlOmN1cnJlbnQtbGF5ZXI9IkNhcGFfMSIgaW5rc2NhcGU6Y3g9IjI1IiBpbmtzY2FwZTpjeT0iMjUiIGlua3NjYXBlOnBhZ2VvcGFjaXR5PSIwIiBpbmtzY2FwZTpwYWdlc2hhZG93PSIyIiBpbmtzY2FwZTp3aW5kb3ctaGVpZ2h0PSI0ODAiIGlua3NjYXBlOndpbmRvdy1tYXhpbWl6ZWQ9IjAiIGlua3NjYXBlOndpbmRvdy13aWR0aD0iODMwIiBpbmtzY2FwZTp3aW5kb3cteD0iMCIgaW5rc2NhcGU6d2luZG93LXk9IjI4IiBpbmtzY2FwZTp6b29tPSI0LjcyIiBvYmplY3R0b2xlcmFuY2U9IjEwIiBwYWdlY29sb3I9IiNmZmZmZmYiIHNob3dncmlkPSJmYWxzZSI+Cgk8L3NvZGlwb2RpOm5hbWVkdmlldz4KPGNpcmNsZSBpZD0iY2lyY2xlMiIgY2xhc3M9InN0MCIgY3g9IjI1IiBjeT0iMjUiIHI9IjI1Ii8+CjxnIGlkPSJnNiI+CjwvZz4KPGcgaWQ9Imc4Ij4KPC9nPgo8ZyBpZD0iZzEwIj4KPC9nPgo8ZyBpZD0iZzEyIj4KPC9nPgo8ZyBpZD0iZzE0Ij4KPC9nPgo8ZyBpZD0iZzE2Ij4KPC9nPgo8ZyBpZD0iZzE4Ij4KPC9nPgo8ZyBpZD0iZzIwIj4KPC9nPgo8ZyBpZD0iZzIyIj4KPC9nPgo8ZyBpZD0iZzI0Ij4KPC9nPgo8ZyBpZD0iZzI2Ij4KPC9nPgo8ZyBpZD0iZzI4Ij4KPC9nPgo8ZyBpZD0iZzMwIj4KPC9nPgo8ZyBpZD0iZzMyIj4KPC9nPgo8ZyBpZD0iZzM0Ij4KPC9nPgo8Zz4KCTxlbGxpcHNlIHRyYW5zZm9ybT0ibWF0cml4KDAuNDY0IC0wLjg4NTkgMC44ODU5IDAuNDY0IC0xOS44ODYyIDQyLjA1NDMpIiBjbGFzcz0ic3QxIiBjeD0iMjQuOCIgY3k9IjM3LjUiIHJ4PSIyLjQiIHJ5PSIyLjQiLz4KPC9nPgo8bGluZSBpZD0ibGluZTRfMDAwMDAwMTI0Mzg2MDkwMjkyMjIxMTQxOTAwMDAwMDYxNzkwNTc2NDQyMDU2NTAzMjRfIiBjbGFzcz0ic3QyIiB4MT0iMjUiIHkxPSIyOC4yIiB4Mj0iMjUiIHkyPSIxMS4xIi8+Cjwvc3ZnPgo=">`,
+      download: `<img alt="" class="w-5 h-5 shrink-0 inline-block" src="data:image/svg+xml;base64,PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iVVRGLTgiIHN0YW5kYWxvbmU9Im5vIj8+CjwhLS0gR2VuZXJhdG9yOiBBZG9iZSBJbGx1c3RyYXRvciAxOS4wLjAsIFNWRyBFeHBvcnQgUGx1Zy1JbiAuIFNWRyBWZXJzaW9uOiA2LjAwIEJ1aWxkIDApICAtLT4KCjxzdmcKICAgeG1sbnM6ZGM9Imh0dHA6Ly9wdXJsLm9yZy9kYy9lbGVtZW50cy8xLjEvIgogICB4bWxuczpjYz0iaHR0cDovL2NyZWF0aXZlY29tbW9ucy5vcmcvbnMjIgogICB4bWxuczpyZGY9Imh0dHA6Ly93d3cudzMub3JnLzE5OTkvMDIvMjItcmRmLXN5bnRheC1ucyMiCiAgIHhtbG5zOnN2Zz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciCiAgIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyIKICAgeG1sbnM6c29kaXBvZGk9Imh0dHA6Ly9zb2RpcG9kaS5zb3VyY2Vmb3JnZS5uZXQvRFREL3NvZGlwb2RpLTAuZHRkIgogICB4bWxuczppbmtzY2FwZT0iaHR0cDovL3d3dy5pbmtzY2FwZS5vcmcvbmFtZXNwYWNlcy9pbmtzY2FwZSIKICAgdmVyc2lvbj0iMS4xIgogICBpZD0iQ2FwYV8xIgogICB4PSIwcHgiCiAgIHk9IjBweCIKICAgdmlld0JveD0iMCAwIDQ3IDQ3IgogICBzdHlsZT0iZW5hYmxlLWJhY2tncm91bmQ6bmV3IDAgMCA0NyA0NzsiCiAgIHhtbDpzcGFjZT0icHJlc2VydmUiCiAgIHNvZGlwb2RpOmRvY25hbWU9InNhdmUuc3ZnIgogICBpbmtzY2FwZTp2ZXJzaW9uPSIwLjkyLjEgciI+PG1ldGFkYXRhCiAgICAgaWQ9Im1ldGFkYXRhNTciPjxyZGY6UkRGPjxjYzpXb3JrCiAgICAgICAgIHJkZjphYm91dD0iIj48ZGM6Zm9ybWF0PmltYWdlL3N2Zyt4bWw8L2RjOmZvcm1hdD48ZGM6dHlwZQogICAgICAgICAgIHJkZjpyZXNvdXJjZT0iaHR0cDovL3B1cmwub3JnL2RjL2RjbWl0eXBlL1N0aWxsSW1hZ2UiIC8+PC9jYzpXb3JrPjwvcmRmOlJERj48L21ldGFkYXRhPjxkZWZzCiAgICAgaWQ9ImRlZnM1NSIgLz48c29kaXBvZGk6bmFtZWR2aWV3CiAgICAgcGFnZWNvbG9yPSIjZmZmZmZmIgogICAgIGJvcmRlcmNvbG9yPSIjNjY2NjY2IgogICAgIGJvcmRlcm9wYWNpdHk9IjEiCiAgICAgb2JqZWN0dG9sZXJhbmNlPSIxMCIKICAgICBncmlkdG9sZXJhbmNlPSIxMCIKICAgICBndWlkZXRvbGVyYW5jZT0iMTAiCiAgICAgaW5rc2NhcGU6cGFnZW9wYWNpdHk9IjAiCiAgICAgaW5rc2NhcGU6cGFnZXNoYWRvdz0iMiIKICAgICBpbmtzY2FwZTp3aW5kb3ctd2lkdGg9IjgzMCIKICAgICBpbmtzY2FwZTp3aW5kb3ctaGVpZ2h0PSI0ODAiCiAgICAgaWQ9Im5hbWVkdmlldzUzIgogICAgIHNob3dncmlkPSJmYWxzZSIKICAgICBpbmtzY2FwZTp6b29tPSI1LjAyMTI3NjYiCiAgICAgaW5rc2NhcGU6Y3g9IjIzLjUiCiAgICAgaW5rc2NhcGU6Y3k9IjIzLjUiCiAgICAgaW5rc2NhcGU6d2luZG93LXg9IjAiCiAgICAgaW5rc2NhcGU6d2luZG93LXk9IjI4IgogICAgIGlua3NjYXBlOndpbmRvdy1tYXhpbWl6ZWQ9IjAiCiAgICAgaW5rc2NhcGU6Y3VycmVudC1sYXllcj0iQ2FwYV8xIiAvPjxwb2x5Z29uCiAgICAgc3R5bGU9ImZpbGw6IzQyNEE2MDsiCiAgICAgcG9pbnRzPSI0Ni41LDggNDYuNSw0NyAwLjUsNDcgMC41LDAgMzguNSwwICIKICAgICBpZD0icG9seWdvbjIiIC8+PHJlY3QKICAgICB4PSI3LjUiCiAgICAgeT0iMjYiCiAgICAgc3R5bGU9ImZpbGw6I2U2ZTZlNiIKICAgICB3aWR0aD0iMzEiCiAgICAgaGVpZ2h0PSIyMSIKICAgICBpZD0icmVjdDQiIC8+PHJlY3QKICAgICB4PSI3LjUiCiAgICAgeT0iMjYiCiAgICAgc3R5bGU9ImZpbGw6I2U2ZTZlNiIKICAgICB3aWR0aD0iMzEiCiAgICAgaGVpZ2h0PSIxMi4wMzciCiAgICAgaWQ9InJlY3Q2IiAvPjxyZWN0CiAgICAgeD0iOS41IgogICAgIHN0eWxlPSJmaWxsOiNlNmU2ZTYiCiAgICAgd2lkdGg9IjI2IgogICAgIGhlaWdodD0iMTYiCiAgICAgaWQ9InJlY3Q4IiAvPjxnCiAgICAgaWQ9ImcxNiI+PHBhdGgKICAgICAgIHN0eWxlPSJmaWxsOiNGRkZGRkY7IgogICAgICAgZD0iTTEyLjUsMzFoN2MwLjU1MywwLDEtMC40NDcsMS0xcy0wLjQ0Ny0xLTEtMWgtN2MtMC41NTMsMC0xLDAuNDQ3LTEsMVMxMS45NDcsMzEsMTIuNSwzMXoiCiAgICAgICBpZD0icGF0aDEwIiAvPjxwYXRoCiAgICAgICBzdHlsZT0iZmlsbDojZjlmOWY5IgogICAgICAgZD0iTTIyLjUsMzNoLTEwYy0wLjU1MywwLTEsMC40NDctMSwxczAuNDQ3LDEsMSwxaDEwYzAuNTUzLDAsMS0wLjQ0NywxLTFTMjMuMDUzLDMzLDIyLjUsMzN6IgogICAgICAgaWQ9InBhdGgxMiIgLz48L2c+PHJlY3QKICAgICB4PSIyNy41IgogICAgIHk9IjQiCiAgICAgc3R5bGU9ImZpbGw6bm9uZTtzdHJva2U6IzQyNEE2MDtzdHJva2Utd2lkdGg6MjtzdHJva2UtbGluZWNhcDpyb3VuZDtzdHJva2UtbWl0ZXJsaW1pdDoxMDsiCiAgICAgd2lkdGg9IjQiCiAgICAgaGVpZ2h0PSI4IgogICAgIGlkPSJyZWN0MTgiIC8+PHBvbHlnb24KICAgICBzdHlsZT0iZmlsbDojZTZlNmU2IgogICAgIHBvaW50cz0iMjQuNSwxNiA5LjUsMTYgOS41LDAgMTYuNSwwICIKICAgICBpZD0icG9seWdvbjIwIiAvPjxnCiAgICAgaWQ9ImcyMiIgLz48ZwogICAgIGlkPSJnMjQiIC8+PGcKICAgICBpZD0iZzI2IiAvPjxnCiAgICAgaWQ9ImcyOCIgLz48ZwogICAgIGlkPSJnMzAiIC8+PGcKICAgICBpZD0iZzMyIiAvPjxnCiAgICAgaWQ9ImczNCIgLz48ZwogICAgIGlkPSJnMzYiIC8+PGcKICAgICBpZD0iZzM4IiAvPjxnCiAgICAgaWQ9Imc0MCIgLz48ZwogICAgIGlkPSJnNDIiIC8+PGcKICAgICBpZD0iZzQ0IiAvPjxnCiAgICAgaWQ9Imc0NiIgLz48ZwogICAgIGlkPSJnNDgiIC8+PGcKICAgICBpZD0iZzUwIiAvPjwvc3ZnPg==">`,
+      upload: `<img alt="" class="w-5 h-5 shrink-0 inline-block" src="data:image/svg+xml;base64,PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iaXNvLTg4NTktMSI/Pg0KPCEtLSBHZW5lcmF0b3I6IEFkb2JlIElsbHVzdHJhdG9yIDE5LjAuMCwgU1ZHIEV4cG9ydCBQbHVnLUluIC4gU1ZHIFZlcnNpb246IDYuMDAgQnVpbGQgMCkgIC0tPg0KPHN2ZyB2ZXJzaW9uPSIxLjEiIGlkPSJDYXBhXzEiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyIgeG1sbnM6eGxpbms9Imh0dHA6Ly93d3cudzMub3JnLzE5OTkveGxpbmsiIHg9IjBweCIgeT0iMHB4Ig0KCSB2aWV3Qm94PSIwIDAgNTggNTgiIHN0eWxlPSJlbmFibGUtYmFja2dyb3VuZDpuZXcgMCAwIDU4IDU4OyIgeG1sOnNwYWNlPSJwcmVzZXJ2ZSI+DQo8cGF0aCBzdHlsZT0iZmlsbDojRUZDRTRBOyIgZD0iTTQ2LjMyNCw1OEgxLjU2NWMtMS4wMywwLTEuNzc5LTAuOTc4LTEuNTEtMS45NzNsMTAuMTY2LTI3Ljg3MUMxMC40MDUsMjcuNDc0LDExLjAyNCwyNywxMS43MzEsMjcNCglINTYuNDljMS4wMywwLDEuNTEsMC45ODQsMS41MSwxLjk3M0w0Ny44MzQsNTYuODQ0QzQ3LjY1LDU3LjUyNiw0Ny4wMzEsNTgsNDYuMzI0LDU4eiIvPg0KPHBhdGggc3R5bGU9ImZpbGw6I0VCQkExNjsiIGQ9Ik01MC4yNjgsMThINDh2OWg0di03LjI2OEM1MiwxOC43NzUsNTEuMjI0LDE4LDUwLjI2OCwxOHoiLz4NCjxwYXRoIHN0eWxlPSJmaWxsOiNFQkJBMTY7IiBkPSJNNCwxMUgxLjczMkMwLjc3NiwxMSwwLDExLjc3NSwwLDEyLjczMlY1NS40NmMwLjA2OSwwLjAwMiwwLjEzOCwwLjAwNiwwLjIwNSwwLjAxTDQsNDUuMTIyVjExeiIvPg0KPHBhdGggc3R5bGU9ImZpbGw6I0Y0RUZEQzsiIGQ9Ik0xMC4yMjEsMjguMTU2QzEwLjQwNSwyNy40NzQsMTEuMDI0LDI3LDExLjczMSwyN2gySDQ4VjE1VjBIMzNIMTB2MjguNzYxTDEwLjIyMSwyOC4xNTZ6Ii8+DQo8Zz4NCgk8cGF0aCBzdHlsZT0iZmlsbDojQ0VDOUFFOyIgZD0iTTE3LDE2aDI0YzAuNTUyLDAsMS0wLjQ0NywxLTFzLTAuNDQ4LTEtMS0xSDE3Yy0wLjU1MiwwLTEsMC40NDctMSwxUzE2LjQ0OCwxNiwxNywxNnoiLz4NCgk8cGF0aCBzdHlsZT0iZmlsbDojQ0VDOUFFOyIgZD0iTTE3LDloMTBjMC41NTIsMCwxLTAuNDQ3LDEtMXMtMC40NDgtMS0xLTFIMTdjLTAuNTUyLDAtMSwwLjQ0Ny0xLDFTMTYuNDQ4LDksMTcsOXoiLz4NCgk8cGF0aCBzdHlsZT0iZmlsbDojQ0VDOUFFOyIgZD0iTTQxLDIxSDE3Yy0wLjU1MiwwLTEsMC40NDctMSwxczAuNDQ4LDEsMSwxaDI0YzAuNTUyLDAsMS0wLjQ0NywxLTFTNDEuNTUyLDIxLDQxLDIxeiIvPg0KPC9nPg0KPHBvbHlnb24gc3R5bGU9ImZpbGw6I0NFQzlBRTsiIHBvaW50cz0iMTAsMjguNzYxIDEwLDIgNywyIDcsMzYuOTg2ICIvPg0KPHBvbHlnb24gc3R5bGU9ImZpbGw6I0QxQkY4NjsiIHBvaW50cz0iNywzNi45ODYgNyw0IDQsNCA0LDQ1LjIxMSAiLz4NCjxnPg0KPC9nPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjxnPg0KPC9nPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjxnPg0KPC9nPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjxnPg0KPC9nPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjxnPg0KPC9nPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjwvc3ZnPg0K">`,
+      plus: `<img alt="" class="w-5 h-5 shrink-0 inline-block" src="data:image/svg+xml;base64,PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iaXNvLTg4NTktMSI/Pg0KPCEtLSBHZW5lcmF0b3I6IEFkb2JlIElsbHVzdHJhdG9yIDE5LjAuMCwgU1ZHIEV4cG9ydCBQbHVnLUluIC4gU1ZHIFZlcnNpb246IDYuMDAgQnVpbGQgMCkgIC0tPg0KPHN2ZyB2ZXJzaW9uPSIxLjEiIGlkPSJDYXBhXzEiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyIgeG1sbnM6eGxpbms9Imh0dHA6Ly93d3cudzMub3JnLzE5OTkveGxpbmsiIHg9IjBweCIgeT0iMHB4Ig0KCSB2aWV3Qm94PSIwIDAgNTAgNTAiIHN0eWxlPSJlbmFibGUtYmFja2dyb3VuZDpuZXcgMCAwIDUwIDUwOyIgeG1sOnNwYWNlPSJwcmVzZXJ2ZSI+DQo8Y2lyY2xlIHN0eWxlPSJmaWxsOiM0M0IwNUM7IiBjeD0iMjUiIGN5PSIyNSIgcj0iMjUiLz4NCjxsaW5lIHN0eWxlPSJmaWxsOm5vbmU7c3Ryb2tlOiNGRkZGRkY7c3Ryb2tlLXdpZHRoOjI7c3Ryb2tlLWxpbmVjYXA6cm91bmQ7c3Ryb2tlLWxpbmVqb2luOnJvdW5kO3N0cm9rZS1taXRlcmxpbWl0OjEwOyIgeDE9IjI1IiB5MT0iMTMiIHgyPSIyNSIgeTI9IjM4Ii8+DQo8bGluZSBzdHlsZT0iZmlsbDpub25lO3N0cm9rZTojRkZGRkZGO3N0cm9rZS13aWR0aDoyO3N0cm9rZS1saW5lY2FwOnJvdW5kO3N0cm9rZS1saW5lam9pbjpyb3VuZDtzdHJva2UtbWl0ZXJsaW1pdDoxMDsiIHgxPSIzNy41IiB5MT0iMjUiIHgyPSIxMi41IiB5Mj0iMjUiLz4NCjxnPg0KPC9nPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjxnPg0KPC9nPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjxnPg0KPC9nPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjxnPg0KPC9nPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjxnPg0KPC9nPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjwvc3ZnPg0K">`,
+      arrowLeft: `<img alt="" class="w-5 h-5 shrink-0 inline-block" src="data:image/svg+xml;base64,PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iVVRGLTgiIHN0YW5kYWxvbmU9Im5vIj8+CjwhLS0gQ3JlYXRlZCB3aXRoIElua3NjYXBlIChodHRwOi8vd3d3Lmlua3NjYXBlLm9yZy8pIC0tPgoKPHN2ZwogICB4bWxuczpkYz0iaHR0cDovL3B1cmwub3JnL2RjL2VsZW1lbnRzLzEuMS8iCiAgIHhtbG5zOmNjPSJodHRwOi8vY3JlYXRpdmVjb21tb25zLm9yZy9ucyMiCiAgIHhtbG5zOnJkZj0iaHR0cDovL3d3dy53My5vcmcvMTk5OS8wMi8yMi1yZGYtc3ludGF4LW5zIyIKICAgeG1sbnM6c3ZnPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyIKICAgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIgogICB4bWxuczpzb2RpcG9kaT0iaHR0cDovL3NvZGlwb2RpLnNvdXJjZWZvcmdlLm5ldC9EVEQvc29kaXBvZGktMC5kdGQiCiAgIHhtbG5zOmlua3NjYXBlPSJodHRwOi8vd3d3Lmlua3NjYXBlLm9yZy9uYW1lc3BhY2VzL2lua3NjYXBlIgogICB3aWR0aD0iNjQiCiAgIGhlaWdodD0iNjQiCiAgIHZpZXdCb3g9IjAgMCAxNi45MzMzMzMgMTYuOTMzMzMzIgogICB2ZXJzaW9uPSIxLjEiCiAgIGlkPSJzdmc4IgogICBpbmtzY2FwZTp2ZXJzaW9uPSIwLjkyLjQgNWRhNjg5YzMxMywgMjAxOS0wMS0xNCIKICAgc29kaXBvZGk6ZG9jbmFtZT0iZ28tcHJldmlvdXMuc3ZnIgogICBpbmtzY2FwZTpleHBvcnQtZmlsZW5hbWU9Ii9ob21lL3Body9kZXZlbC93aW4zMi9tdXNpY2JyYWluei9waWNhcmQvZ2l0L3Jlc291cmNlcy9pbWFnZXMvMTZ4MTYvZ28tcHJldmlvdXNAMngucG5nIgogICBpbmtzY2FwZTpleHBvcnQteGRwaT0iOTYiCiAgIGlua3NjYXBlOmV4cG9ydC15ZHBpPSI5NiI+CiAgPGRlZnMKICAgICBpZD0iZGVmczIiIC8+CiAgPHNvZGlwb2RpOm5hbWVkdmlldwogICAgIGlkPSJiYXNlIgogICAgIHBhZ2Vjb2xvcj0iI2ZmZmZmZiIKICAgICBib3JkZXJjb2xvcj0iIzY2NjY2NiIKICAgICBib3JkZXJvcGFjaXR5PSIxLjAiCiAgICAgaW5rc2NhcGU6cGFnZW9wYWNpdHk9IjAuMCIKICAgICBpbmtzY2FwZTpwYWdlc2hhZG93PSIyIgogICAgIGlua3NjYXBlOnpvb209IjUuNiIKICAgICBpbmtzY2FwZTpjeD0iMTkuNzA3NTYiCiAgICAgaW5rc2NhcGU6Y3k9IjIxLjk3ODE1NiIKICAgICBpbmtzY2FwZTpkb2N1bWVudC11bml0cz0ibW0iCiAgICAgaW5rc2NhcGU6Y3VycmVudC1sYXllcj0ibGF5ZXIxIgogICAgIHNob3dncmlkPSJmYWxzZSIKICAgICB1bml0cz0icHgiCiAgICAgaW5rc2NhcGU6d2luZG93LXdpZHRoPSIxOTIwIgogICAgIGlua3NjYXBlOndpbmRvdy1oZWlnaHQ9IjEwNDMiCiAgICAgaW5rc2NhcGU6d2luZG93LXg9IjY0MCIKICAgICBpbmtzY2FwZTp3aW5kb3cteT0iMTA4MCIKICAgICBpbmtzY2FwZTp3aW5kb3ctbWF4aW1pemVkPSIxIiAvPgogIDxtZXRhZGF0YQogICAgIGlkPSJtZXRhZGF0YTUiPgogICAgPHJkZjpSREY+CiAgICAgIDxjYzpXb3JrCiAgICAgICAgIHJkZjphYm91dD0iIj4KICAgICAgICA8ZGM6Zm9ybWF0PmltYWdlL3N2Zyt4bWw8L2RjOmZvcm1hdD4KICAgICAgICA8ZGM6dHlwZQogICAgICAgICAgIHJkZjpyZXNvdXJjZT0iaHR0cDovL3B1cmwub3JnL2RjL2RjbWl0eXBlL1N0aWxsSW1hZ2UiIC8+CiAgICAgICAgPGRjOnRpdGxlIC8+CiAgICAgICAgPGNjOmxpY2Vuc2UKICAgICAgICAgICByZGY6cmVzb3VyY2U9Imh0dHA6Ly9jcmVhdGl2ZWNvbW1vbnMub3JnL3B1YmxpY2RvbWFpbi96ZXJvLzEuMC8iIC8+CiAgICAgICAgPGRjOmNyZWF0b3I+CiAgICAgICAgICA8Y2M6QWdlbnQ+CiAgICAgICAgICAgIDxkYzp0aXRsZT5QaGlsaXBwIFdvbGZlcjwvZGM6dGl0bGU+CiAgICAgICAgICA8L2NjOkFnZW50PgogICAgICAgIDwvZGM6Y3JlYXRvcj4KICAgICAgPC9jYzpXb3JrPgogICAgICA8Y2M6TGljZW5zZQogICAgICAgICByZGY6YWJvdXQ9Imh0dHA6Ly9jcmVhdGl2ZWNvbW1vbnMub3JnL3B1YmxpY2RvbWFpbi96ZXJvLzEuMC8iPgogICAgICAgIDxjYzpwZXJtaXRzCiAgICAgICAgICAgcmRmOnJlc291cmNlPSJodHRwOi8vY3JlYXRpdmVjb21tb25zLm9yZy9ucyNSZXByb2R1Y3Rpb24iIC8+CiAgICAgICAgPGNjOnBlcm1pdHMKICAgICAgICAgICByZGY6cmVzb3VyY2U9Imh0dHA6Ly9jcmVhdGl2ZWNvbW1vbnMub3JnL25zI0Rpc3RyaWJ1dGlvbiIgLz4KICAgICAgICA8Y2M6cGVybWl0cwogICAgICAgICAgIHJkZjpyZXNvdXJjZT0iaHR0cDovL2NyZWF0aXZlY29tbW9ucy5vcmcvbnMjRGVyaXZhdGl2ZVdvcmtzIiAvPgogICAgICA8L2NjOkxpY2Vuc2U+CiAgICA8L3JkZjpSREY+CiAgPC9tZXRhZGF0YT4KICA8ZwogICAgIGlua3NjYXBlOmxhYmVsPSJFYmVuZSAxIgogICAgIGlua3NjYXBlOmdyb3VwbW9kZT0ibGF5ZXIiCiAgICAgaWQ9ImxheWVyMSIKICAgICB0cmFuc2Zvcm09InRyYW5zbGF0ZSgwLC0yODAuMDY2NjcpIj4KICAgIDxwYXRoCiAgICAgICBzdHlsZT0iZmlsbDpub25lO3N0cm9rZTojYTBhMGEwO3N0cm9rZS13aWR0aDoxLjU4NzQ5OTk4O3N0cm9rZS1saW5lY2FwOnJvdW5kO3N0cm9rZS1saW5lam9pbjptaXRlcjtzdHJva2UtbWl0ZXJsaW1pdDo0O3N0cm9rZS1kYXNoYXJyYXk6bm9uZTtzdHJva2UtZGFzaG9mZnNldDowO3N0cm9rZS1vcGFjaXR5OjEiCiAgICAgICBkPSJtIDExLjY0MTg0NiwyOTQuMzU0MTcgLTYuMzQ5OTk5NSwtNS44MjA4MyA2LjM0OTk5OTUsLTUuODIwODMiCiAgICAgICBpZD0icGF0aDgyMCIKICAgICAgIGlua3NjYXBlOmNvbm5lY3Rvci1jdXJ2YXR1cmU9IjAiCiAgICAgICBzb2RpcG9kaTpub2RldHlwZXM9ImNjYyIgLz4KICA8L2c+Cjwvc3ZnPgo=">`,
+      pCluster: `<img alt="" class="w-5 h-5 shrink-0 inline-block" src="data:image/svg+xml;base64,PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iaXNvLTg4NTktMSI/Pg0KPCEtLSBHZW5lcmF0b3I6IEFkb2JlIElsbHVzdHJhdG9yIDE5LjAuMCwgU1ZHIEV4cG9ydCBQbHVnLUluIC4gU1ZHIFZlcnNpb246IDYuMDAgQnVpbGQgMCkgIC0tPg0KPHN2ZyB2ZXJzaW9uPSIxLjEiIGlkPSJDYXBhXzEiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyIgeG1sbnM6eGxpbms9Imh0dHA6Ly93d3cudzMub3JnLzE5OTkveGxpbmsiIHg9IjBweCIgeT0iMHB4Ig0KCSB2aWV3Qm94PSIwIDAgNTMgNTMiIHN0eWxlPSJlbmFibGUtYmFja2dyb3VuZDpuZXcgMCAwIDUzIDUzOyIgeG1sOnNwYWNlPSJwcmVzZXJ2ZSI+DQo8cmVjdCB4PSIyNyIgeT0iMjgiIHN0eWxlPSJmaWxsOiM0MjRBNjA7IiB3aWR0aD0iMiIgaGVpZ2h0PSIxOCIvPg0KPHJlY3QgeD0iMzcuNSIgeT0iMi44OTMiIHRyYW5zZm9ybT0ibWF0cml4KDAuNzA3MSAwLjcwNzEgLTAuNzA3MSAwLjcwNzEgMjAuODIyMyAtMjMuMjY5NikiIHN0eWxlPSJmaWxsOiM0MjRBNjA7IiB3aWR0aD0iMiIgaGVpZ2h0PSIyMS4yMTMiLz4NCjxyZWN0IHg9IjE1IiB5PSIyMS44NTgiIHRyYW5zZm9ybT0ibWF0cml4KDAuNzA3MSAwLjcwNzEgLTAuNzA3MSAwLjcwNzEgMzAuMTQyMSAtMC43Njk2KSIgc3R5bGU9ImZpbGw6IzQyNEE2MDsiIHdpZHRoPSIyIiBoZWlnaHQ9IjI4LjI4NCIvPg0KPHJlY3QgeD0iMTAuNzIyIiB5PSIxMy41IiB0cmFuc2Zvcm09Im1hdHJpeCgwLjcwNzEgMC43MDcxIC0wLjcwNzEgMC43MDcxIDE1LjY3MTYgLTguODM0NSkiIHN0eWxlPSJmaWxsOiM0MjRBNjA7IiB3aWR0aD0iMTUuNTU2IiBoZWlnaHQ9IjIiLz4NCjxyZWN0IHg9IjI2Ljg5MyIgeT0iMzIuNSIgdHJhbnNmb3JtPSJtYXRyaXgoMC43MDcxIDAuNzA3MSAtMC43MDcxIDAuNzA3MSAzNC42NzE2IC0xNi43MDQ2KSIgc3R5bGU9ImZpbGw6IzQyNEE2MDsiIHdpZHRoPSIyMS4yMTMiIGhlaWdodD0iMiIvPg0KPGNpcmNsZSBzdHlsZT0iZmlsbDojNDNCMDVDOyIgY3g9IjQ4IiBjeT0iNSIgcj0iNSIvPg0KPGNpcmNsZSBzdHlsZT0iZmlsbDojNzM4M0JGOyIgY3g9IjI4IiBjeT0iNDgiIHI9IjUiLz4NCjxjaXJjbGUgc3R5bGU9ImZpbGw6IzU3RDhBQjsiIGN4PSI1IiBjeT0iNDYiIHI9IjUiLz4NCjxjaXJjbGUgc3R5bGU9ImZpbGw6I0Q3NUE0QTsiIGN4PSIxMiIgY3k9IjgiIHI9IjMiLz4NCjxjaXJjbGUgc3R5bGU9ImZpbGw6I0VCQkExNjsiIGN4PSI0NCIgY3k9IjQwIiByPSIzIi8+DQo8Y2lyY2xlIHN0eWxlPSJmaWxsOiM0QjZEQUE7IiBjeD0iMjgiIGN5PSIyNCIgcj0iNyIvPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjxnPg0KPC9nPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjxnPg0KPC9nPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjxnPg0KPC9nPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjxnPg0KPC9nPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjxnPg0KPC9nPg0KPC9zdmc+DQo=">`,
+      pLookup: `<img alt="" class="w-5 h-5 shrink-0 inline-block" src="data:image/svg+xml;base64,PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iaXNvLTg4NTktMSI/Pg0KPCEtLSBHZW5lcmF0b3I6IEFkb2JlIElsbHVzdHJhdG9yIDE5LjAuMCwgU1ZHIEV4cG9ydCBQbHVnLUluIC4gU1ZHIFZlcnNpb246IDYuMDAgQnVpbGQgMCkgIC0tPg0KPHN2ZyB2ZXJzaW9uPSIxLjEiIGlkPSJDYXBhXzEiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyIgeG1sbnM6eGxpbms9Imh0dHA6Ly93d3cudzMub3JnLzE5OTkveGxpbmsiIHg9IjBweCIgeT0iMHB4Ig0KCSB2aWV3Qm94PSIwIDAgNTggNTgiIHN0eWxlPSJlbmFibGUtYmFja2dyb3VuZDpuZXcgMCAwIDU4IDU4OyIgeG1sOnNwYWNlPSJwcmVzZXJ2ZSI+DQo8Y2lyY2xlIHN0eWxlPSJmaWxsOiM3RkFCREE7IiBjeD0iMjkiIGN5PSIyOSIgcj0iMjkiLz4NCjxwYXRoIHN0eWxlPSJmaWxsOiMxQTkxNzI7IiBkPSJNNDMuODg3LDQuNDg2YzAuMTIxLTAuMDQyLDAuMjE5LTAuMTEyLDAuMzItMC4xNzlDMzkuNzg1LDEuNTc4LDM0LjU3OCwwLDI5LDANCgljLTYuMTM0LDAtMTEuODE5LDEuOTA5LTE2LjUwNCw1LjE1OWMwLjAyNSwwLjExNiwwLjA1NywwLjIzMSwwLjEwOCwwLjM0MWMxLjk3OCw0LjI2Miw0LjUyMywxMS40OTYsOC44NjksMTMuMTYzDQoJYzIuMTEzLDAuODEsNC4wNjYsMC41MDUsNi4wNjksMS40ODZjMC4yMTQsMC4xMDQsMC41MjcsMC4zNDgsMC42NjEsMC41NDVjMS4wMTgsMS40ODksMC40MzIsMy42NzEsMS40NDIsNC4yMDUNCgljMC43OTksMC40MjIsMS4yNTMsMS4yODUsMC45MTIsMi4xMjJjLTEuMzkzLDMuNDE4LTAuMTg4LDcuMzI3LDMuMDUyLDEwLjAxYzIuMjgsMS44ODgsMC4zODIsNi4yNjQtMS41MzYsOS43DQoJYy0wLjY4NiwxLjIyOSwwLjUzNywyLjY0OCwxLjg2MiwyLjE3N2MyLjA5Ni0wLjc0NiwzLjgzMS0xLjgyNyw1Ljg0LTMuNTU1YzIuOTEzLTIuNTA1LDMuNTQzLTUuMjM1LDYuNDMtNy4zNjINCgljMC4wMzItMC4wMjMsMC4wNTYtMC4wNTIsMC4wNjktMC4wOWMwLjczOC0yLjE2NCwzLjAzMS02Ljg4NywwLjcxNy04LjA5Yy0yLjE2LTEuMTIyLTIuOTY4LTQuMzcxLTUuMDc2LTYuNTg1DQoJYy0wLjI0Mi0wLjI1NC0wLjU4Ni0wLjM4LTAuOTM0LTAuNDI1Yy0yLjU4NC0wLjMzMy0zLjc0Ni0yLjI5OC01LjQ4NS0wLjk5MWMtMS4zMDIsMC45NzktMi43NjYsMC4zODMtMy4yMi0xLjE4Mg0KCWMtMC4xNDgtMC41MS0wLjQwOS0wLjk2NS0xLjM0Ni0xLjI1NGMtMC43MTItMC4yMTktMS4wNTgtMS4wMjYtMC44MDItMS43MjVjMC4wMDQtMC4wMSwwLjAwNy0wLjAyMSwwLjAxMS0wLjAzMQ0KCWMwLjM0My0wLjkzNC0xLjU4OS0wLjc5Mi0yLjU3MS0wLjYyOGMtMC4yNzUsMC4wNDYsMC42NTktMS4wNjUsMC4zNTItMC44ODVjLTEuMjA4LDAuNzEzLTIuNzA3LTAuNTE4LTIuNjQzLTEuOTE5DQoJYzAuMDY2LTEuNDIxLDAuMzMxLTEuMzUzLDIuNzY3LTEuNjMzYzIuNjIyLTEuMjIxLDMuODkxLTAuMzMxLDMuODA3LDIuNjY4YzEuNjIxLDAuMjQsMi4xODctMC40NzYsMS42OTktMi4xNDkNCgljLTAuMTQzLTAuNDg5LTAuMDI4LTEuMDM0LDAuMjgyLTEuNDM3QzM2LjgyLDcuNzQ5LDM5LjMxNSw2LjA1NSw0My44ODcsNC40ODZ6Ii8+DQo8Zz4NCjwvZz4NCjxnPg0KPC9nPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjxnPg0KPC9nPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjxnPg0KPC9nPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjxnPg0KPC9nPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjxnPg0KPC9nPg0KPGc+DQo8L2c+DQo8L3N2Zz4NCg==">`,
+      pScan: `<img alt="" class="w-5 h-5 shrink-0 inline-block" src="data:image/svg+xml;base64,PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iVVRGLTgiIHN0YW5kYWxvbmU9Im5vIj8+CjwhLS0gR2VuZXJhdG9yOiBBZG9iZSBJbGx1c3RyYXRvciAxOS4wLjAsIFNWRyBFeHBvcnQgUGx1Zy1JbiAuIFNWRyBWZXJzaW9uOiA2LjAwIEJ1aWxkIDApICAtLT4KCjxzdmcKICAgeG1sbnM6ZGM9Imh0dHA6Ly9wdXJsLm9yZy9kYy9lbGVtZW50cy8xLjEvIgogICB4bWxuczpjYz0iaHR0cDovL2NyZWF0aXZlY29tbW9ucy5vcmcvbnMjIgogICB4bWxuczpyZGY9Imh0dHA6Ly93d3cudzMub3JnLzE5OTkvMDIvMjItcmRmLXN5bnRheC1ucyMiCiAgIHhtbG5zOnN2Zz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciCiAgIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyIKICAgeG1sbnM6c29kaXBvZGk9Imh0dHA6Ly9zb2RpcG9kaS5zb3VyY2Vmb3JnZS5uZXQvRFREL3NvZGlwb2RpLTAuZHRkIgogICB4bWxuczppbmtzY2FwZT0iaHR0cDovL3d3dy5pbmtzY2FwZS5vcmcvbmFtZXNwYWNlcy9pbmtzY2FwZSIKICAgdmVyc2lvbj0iMS4xIgogICBpZD0iQ2FwYV8xIgogICB4PSIwcHgiCiAgIHk9IjBweCIKICAgdmlld0JveD0iMCAwIDU4Ljk5OSA1OC45OTkiCiAgIHN0eWxlPSJlbmFibGUtYmFja2dyb3VuZDpuZXcgMCAwIDU4Ljk5OSA1OC45OTk7IgogICB4bWw6c3BhY2U9InByZXNlcnZlIgogICBzb2RpcG9kaTpkb2NuYW1lPSJmaW5nZXJwcmludC5zdmciCiAgIGlua3NjYXBlOnZlcnNpb249IjAuOTIuMSByIj48bWV0YWRhdGEKICAgICBpZD0ibWV0YWRhdGE1NSI+PHJkZjpSREY+PGNjOldvcmsKICAgICAgICAgcmRmOmFib3V0PSIiPjxkYzpmb3JtYXQ+aW1hZ2Uvc3ZnK3htbDwvZGM6Zm9ybWF0PjxkYzp0eXBlCiAgICAgICAgICAgcmRmOnJlc291cmNlPSJodHRwOi8vcHVybC5vcmcvZGMvZGNtaXR5cGUvU3RpbGxJbWFnZSIgLz48ZGM6dGl0bGU+PC9kYzp0aXRsZT48L2NjOldvcms+PC9yZGY6UkRGPjwvbWV0YWRhdGE+PGRlZnMKICAgICBpZD0iZGVmczUzIiAvPjxzb2RpcG9kaTpuYW1lZHZpZXcKICAgICBwYWdlY29sb3I9IiNmZmZmZmYiCiAgICAgYm9yZGVyY29sb3I9IiM2NjY2NjYiCiAgICAgYm9yZGVyb3BhY2l0eT0iMSIKICAgICBvYmplY3R0b2xlcmFuY2U9IjEwIgogICAgIGdyaWR0b2xlcmFuY2U9IjEwIgogICAgIGd1aWRldG9sZXJhbmNlPSIxMCIKICAgICBpbmtzY2FwZTpwYWdlb3BhY2l0eT0iMCIKICAgICBpbmtzY2FwZTpwYWdlc2hhZG93PSIyIgogICAgIGlua3NjYXBlOndpbmRvdy13aWR0aD0iMTM2NiIKICAgICBpbmtzY2FwZTp3aW5kb3ctaGVpZ2h0PSI3MDgiCiAgICAgaWQ9Im5hbWVkdmlldzUxIgogICAgIHNob3dncmlkPSJmYWxzZSIKICAgICBpbmtzY2FwZTp6b29tPSI0LjAwMDA2NzgiCiAgICAgaW5rc2NhcGU6Y3g9Ii0yMy4yNDk2MDYiCiAgICAgaW5rc2NhcGU6Y3k9IjI4Ljk5OTUwOSIKICAgICBpbmtzY2FwZTp3aW5kb3cteD0iMCIKICAgICBpbmtzY2FwZTp3aW5kb3cteT0iMjgiCiAgICAgaW5rc2NhcGU6d2luZG93LW1heGltaXplZD0iMSIKICAgICBpbmtzY2FwZTpjdXJyZW50LWxheWVyPSJDYXBhXzEiIC8+PGcKICAgICBpZD0iZzE4IgogICAgIHN0eWxlPSJmaWxsOiNmZjU1NTUiPjxwYXRoCiAgICAgICBzdHlsZT0iZmlsbDojZmY1NTU1IgogICAgICAgZD0iTTI5LjA4MywyNi4wMzhjLTAuNTMsMC4xNTQtMC44MzYsMC43MDgtMC42ODMsMS4yMzljMC4wMjcsMC4wOTMsMi42OTcsOS41OTEsMS45NjIsMzAuNjg3ICAgYy0wLjAyLDAuNTUzLDAuNDEyLDEuMDE2LDAuOTY0LDEuMDM0YzAuMDEyLDAuMDAxLDAuMDI0LDAuMDAxLDAuMDM2LDAuMDAxYzAuNTM2LDAsMC45NzktMC40MjUsMC45OTgtMC45NjUgICBjMC43NDctMjEuNDE0LTEuOTI1LTMwLjkxOS0yLjAzOC0zMS4zMTNDMzAuMTY5LDI2LjE5LDI5LjYxNiwyNS44ODgsMjkuMDgzLDI2LjAzOHoiCiAgICAgICBpZD0icGF0aDIiIC8+PHBhdGgKICAgICAgIHN0eWxlPSJmaWxsOiNmZjU1NTUiCiAgICAgICBkPSJNNTQuMjI4LDE2LjQ3OUM0OS45OTIsNi40NjksNDAuMjMyLDAsMjkuMzYyLDBjLTMuNTg3LDAtNy4wODUsMC43MDEtMTAuMzk2LDIuMDgzICAgYy0xLjgzNCwwLjc2NS0zLjU2NywxLjY3NS01LjE1MSwyLjcwNGMtMC40NjMsMC4zMDItMC41OTUsMC45MjEtMC4yOTQsMS4zODRjMC4zMDIsMC40NjMsMC45MjIsMC41OTUsMS4zODQsMC4yOTQgICBjMS40ODMtMC45NjQsMy4xMDgtMS44MTcsNC44MzEtMi41MzZDMjIuODAzLDIuNjQ4LDI2LjA0MSwyLDI5LjM2MiwyYzEwLjA2NCwwLDE5LjEwMiw1Ljk4OSwyMy4wMjMsMTUuMjU5ICAgYzEuNjMsMy44NTQsMi41MTEsMTAuOTUsMi44OTEsMTQuODM4YzAuMDUxLDAuNTE3LDAuNDg1LDAuOTAyLDAuOTk0LDAuOTAyYzAuMDMyLDAsMC4wNjUtMC4wMDIsMC4wOTktMC4wMDUgICBjMC41NDktMC4wNTQsMC45NTEtMC41NDMsMC44OTctMS4wOTNDNTYuNzg5LDI3LjAxNSw1NS44NzUsMjAuMzcyLDU0LjIyOCwxNi40Nzl6IgogICAgICAgaWQ9InBhdGg0IiAvPjxwYXRoCiAgICAgICBzdHlsZT0iZmlsbDojZmY1NTU1IgogICAgICAgZD0iTTEwLjg1MSw5LjcxMWMwLjM5NC0wLjM4NywwLjM5Ny0xLjAyMSwwLjAxLTEuNDE0Yy0wLjM4Ny0wLjM5My0xLjAyLTAuMzk3LTEuNDE0LTAuMDEgICBDNC4wNjksMTMuNTg1LTEuMjg4LDIzLjQzOCwzLjczLDQwLjI4NGMwLjEyOSwwLjQzNSwwLjUyNiwwLjcxNSwwLjk1OCwwLjcxNWMwLjA5NCwwLDAuMTktMC4wMTQsMC4yODUtMC4wNDIgICBjMC41MjktMC4xNTcsMC44MzEtMC43MTQsMC42NzMtMS4yNDNDMS44OTksMjcuMTMyLDMuNjk4LDE2Ljc1OCwxMC44NTEsOS43MTF6IgogICAgICAgaWQ9InBhdGg2IiAvPjxwYXRoCiAgICAgICBzdHlsZT0iZmlsbDojZmY1NTU1IgogICAgICAgZD0iTTMwLjEzLDYuMDE0Yy0zLjA2LTAuMTE5LTYuMDM4LDAuNDMyLTguODUzLDEuNjA2QzExLjQ3MSwxMS43MTEsNi4yNTcsMjIuNDk0LDkuMTUsMzIuNzA0ICAgYzAuMjg5LDEuMDIxLDAuNTg1LDIuMTA3LDAuNzQ0LDMuMTg5YzAuMzU4LDIuNDQ5LDAuMzc3LDYuOTU2LDAuMzc3LDE0LjEwNWMwLDAuNTUzLDAuNDQ3LDEsMSwxczEtMC40NDcsMS0xICAgYzAtNy40NTgtMC4wMTktMTEuODA0LTAuMzk4LTE0LjM5NmMtMC4xNzYtMS4yMDItMC40OTEtMi4zNi0wLjc5OS0zLjQ0NGMtMi42MTctOS4yMzYsMi4xLTE4Ljk5MiwxMC45NzMtMjIuNjkzICAgYzIuNTQ4LTEuMDYzLDUuMjU5LTEuNTQ2LDguMDEyLTEuNDU0QzM3LjE3LDguMjY3LDQ1LjIzLDE0LjUzNSw0Ny42NjEsMjEuN2MyLjEwNCw2LjE5OSwyLjEyMiwxNi43NiwxLjg2MSwyNi4yNzEgICBjLTAuMDE1LDAuNTUyLDAuNDIxLDEuMDEyLDAuOTczLDEuMDI3YzAuNTQyLTAuMDEsMS4wMTItMC40MTksMS4wMjctMC45NzNjMC4yNjUtOS42ODksMC4yMzgtMjAuNDcxLTEuOTY3LTI2Ljk2OSAgIEM0Ni44MzgsMTMuMDQ5LDM4LjEyNCw2LjMsMzAuMTMsNi4wMTR6IgogICAgICAgaWQ9InBhdGg4IiAvPjxwYXRoCiAgICAgICBzdHlsZT0iZmlsbDojZmY1NTU1IgogICAgICAgZD0iTTIxLjkzNSwxNi4zMzdjMC40NTItMC4zMTcsMC41NjItMC45NDEsMC4yNDQtMS4zOTNjLTAuMzE2LTAuNDUyLTAuOTQxLTAuNTYzLTEuMzkzLTAuMjQ0ICAgYy01LjE1LDMuNjE2LTcuMzg4LDEwLjU2My01LjU2NSwxNy4yOTVjMC4wMjEsMC4wNzMsMi4wNTEsNy40NjIsMi4wNTEsMTkuMDA0YzAsMC41NTMsMC40NDcsMSwxLDFzMS0wLjQ0NywxLTEgICBjMC0xMS44MTMtMi4wMzgtMTkuMjMyLTIuMTIzLTE5LjUzNUMxNS41NDgsMjUuNTUsMTcuNDcyLDE5LjQ3MSwyMS45MzUsMTYuMzM3eiIKICAgICAgIGlkPSJwYXRoMTAiIC8+PHBhdGgKICAgICAgIHN0eWxlPSJmaWxsOiNmZjU1NTUiCiAgICAgICBkPSJNMjkuMzYyLDEyYy0xLjA4NywwLTIuMTY5LDAuMTE3LTMuMjE4LDAuMzQ5Yy0wLjUzOSwwLjExOS0wLjg4LDAuNjUyLTAuNzYxLDEuMTkyICAgYzAuMTE5LDAuNTM5LDAuNjQ2LDAuODczLDEuMTkyLDAuNzYxYzAuOTA3LTAuMiwxLjg0NS0wLjMwMiwyLjc4Ni0wLjMwMmM1LjIzMywwLDkuOTMzLDMuMTE0LDExLjk3Miw3LjkzNSAgIGMyLjQzLDUuNzQsMi41ODksMTQuOTUzLDIuMDI4LDMxLjAyOWMtMC4wMiwwLjU1MiwwLjQxMiwxLjAxNiwwLjk2NCwxLjAzNGMwLjAxMiwwLjAwMSwwLjAyNCwwLjAwMSwwLjAzNiwwLjAwMSAgIGMwLjUzNiwwLDAuOTc5LTAuNDI1LDAuOTk4LTAuOTY1YzAuNTg0LTE2LjcyMywwLjQwNi0yNS43NTgtMi4xODUtMzEuODc5QzQwLjgyMywxNS41OTQsMzUuNDAxLDEyLDI5LjM2MiwxMnoiCiAgICAgICBpZD0icGF0aDEyIiAvPjxwYXRoCiAgICAgICBzdHlsZT0iZmlsbDojZmY1NTU1IgogICAgICAgZD0iTTM5LjI3Miw0OC4wMDZjMC4wMDQtMC41NTMtMC40NC0xLjAwMy0wLjk5My0xLjAwN2MtMC4wMDIsMC0wLjAwNSwwLTAuMDA3LDAgICBjLTAuNTQ5LDAtMC45OTYsMC40NDMtMSwwLjk5M2MtMC4wMDUsMC43NTIsMC4wMiwxLjg1LDAuMDQ3LDMuMDM2YzAuMDM5LDEuNzI1LDAuMDgzLDMuNjgsMC4wNCw0LjkzNyAgIGMtMC4wMiwwLjU1MiwwLjQxMiwxLjAxNSwwLjk2NSwxLjAzM2MwLjAxMiwwLjAwMSwwLjAyMywwLjAwMSwwLjAzNSwwLjAwMWMwLjUzNiwwLDAuOTc5LTAuNDI1LDAuOTk4LTAuOTY2ICAgYzAuMDQ2LTEuMzEzLDAuMDAxLTMuMjk5LTAuMDM5LTUuMDUxQzM5LjI5MSw0OS44MiwzOS4yNjcsNDguNzQzLDM5LjI3Miw0OC4wMDZ6IgogICAgICAgaWQ9InBhdGgxNCIgLz48cGF0aAogICAgICAgc3R5bGU9ImZpbGw6I2ZmNTU1NSIKICAgICAgIGQ9Ik0yOS4zNjIsMTljLTEuMDYyLDAtMi4wOTgsMC4yMDgtMy4wODEsMC42MThjLTMuODkyLDEuNjI0LTUuNzgzLDYuMDE1LTQuNCwxMC4yMTQgICBjMC43NTQsMi4yODksMS4zOTEsMTQuMjcyLDEuMzkxLDI2LjE2N2MwLDAuNTUzLDAuNDQ3LDEsMSwxczEtMC40NDcsMS0xYzAtMTAuNzA3LTAuNTctMjMuOTk1LTEuNDktMjYuNzkyICAgYy0xLjA1NC0zLjE5NywwLjM1My02LjUyNiwzLjI3LTcuNzQzQzI3Ljc4OSwyMS4xNTYsMjguNTY2LDIxLDI5LjM2MiwyMWMyLjQxNSwwLDQuNTg0LDEuNDM4LDUuNTI5LDMuNjcgICBjMS44NjcsNC40MTksMi40MjIsMTIuNDE5LDIuNTU4LDE4LjM1M2MwLjAxMywwLjU0NCwwLjQ1OCwwLjk3NywxLDAuOTc3YzAuMDA3LDAsMC4wMTYsMCwwLjAyMywwICAgYzAuNTUyLTAuMDEzLDAuOTg5LTAuNDcxLDAuOTc3LTEuMDIzYy0wLjE0MS02LjEwNi0wLjcyNi0xNC4zNzUtMi43Mi0xOS4wOTNDMzUuNDc1LDIwLjkxNywzMi41ODMsMTksMjkuMzYyLDE5eiIKICAgICAgIGlkPSJwYXRoMTYiIC8+PC9nPjxnCiAgICAgaWQ9ImcyMCIgLz48ZwogICAgIGlkPSJnMjIiIC8+PGcKICAgICBpZD0iZzI0IiAvPjxnCiAgICAgaWQ9ImcyNiIgLz48ZwogICAgIGlkPSJnMjgiIC8+PGcKICAgICBpZD0iZzMwIiAvPjxnCiAgICAgaWQ9ImczMiIgLz48ZwogICAgIGlkPSJnMzQiIC8+PGcKICAgICBpZD0iZzM2IiAvPjxnCiAgICAgaWQ9ImczOCIgLz48ZwogICAgIGlkPSJnNDAiIC8+PGcKICAgICBpZD0iZzQyIiAvPjxnCiAgICAgaWQ9Imc0NCIgLz48ZwogICAgIGlkPSJnNDYiIC8+PGcKICAgICBpZD0iZzQ4IiAvPjxjaXJjbGUKICAgICBzdHlsZT0iZmlsbDojZDBlOGY5O3N0cm9rZS13aWR0aDoxLjI0MzE0NTk0O29wYWNpdHk6MC44IgogICAgIGN4PSI0MS4xNjA3NTUiCiAgICAgY3k9IjM5Ljg2MjU2NCIKICAgICByPSIxMi4xNzc4NTYiCiAgICAgaWQ9ImNpcmNsZTIwIiAvPjxwYXRoCiAgICAgc3R5bGU9ImZpbGw6Izg2OTdjYjtzdHJva2Utd2lkdGg6MS4yNDMxNDU5NCIKICAgICBkPSJtIDU4LjQ5NzY2Niw1Ni42Mzg4MTUgLTcuNDIxNTgxLC03Ljc2MjIwMyBjIDIuMTcwNTMyLC0yLjM4NTU5NSAzLjUwNTY3MSwtNS41NDE5NDQgMy41MDU2NzEsLTkuMDE0MDUxIDAsLTcuNDAwNDQ1IC02LjAxOTMxMiwtMTMuNDIxMDAzIC0xMy40MjEwMDMsLTEzLjQyMTAwMyAtNy40MDE2OTEsMCAtMTMuNDIxMDAzLDYuMDIwNTU4IC0xMy40MjEwMDMsMTMuNDIxMDAzIDAsNy40MDA0NDkgNi4wMjA1NTUsMTMuNDIxMDA0IDEzLjQyMTAwMywxMy40MjEwMDQgMy4wMzU3NjIsMCA1LjgyOTExMSwtMS4wMjQzNTEgOC4wNzkyMDUsLTIuNzI5OTQ4IGwgNy40NjAxMTksNy44MDE5ODMgYyAwLjI0MzY1NiwwLjI1NjA4OSAwLjU3MDYwNCwwLjM4NDEzMiAwLjg5ODc5NCwwLjM4NDEzMiAwLjMwOTU0MywwIDAuNjE3ODQ0LC0wLjExNDM2OSAwLjg1OTAxNCwtMC4zNDQzNTEgMC40OTYwMTUsLTAuNDczNjM5IDAuNTE0NjYyLC0xLjI2MTc5NCAwLjAzOTc4LC0xLjc1NjU2NiB6IE0gMzAuMjI3Mjg1LDM5Ljg2MjU2MSBjIDAsLTYuMDI5MjU3IDQuOTA1NDUzLC0xMC45MzQ3MTEgMTAuOTM0NzExLC0xMC45MzQ3MTEgNi4wMjkyNTgsMCAxMC45MzQ3MTEsNC45MDU0NTUgMTAuOTM0NzExLDEwLjkzNDcxMSAwLDYuMDI5MjU5IC00LjkwNTQ1MywxMC45MzQ3MTIgLTEwLjkzNDcxMSwxMC45MzQ3MTIgLTYuMDI5MjU4LDAgLTEwLjkzNDcxMSwtNC45MDU0NTMgLTEwLjkzNDcxMSwtMTAuOTM0NzEyIHoiCiAgICAgaWQ9InBhdGgyNCIKICAgICBpbmtzY2FwZTpjb25uZWN0b3ItY3VydmF0dXJlPSIwIiAvPjwvc3ZnPg==">`,
+      pRemove: `<img alt="" class="w-5 h-5 shrink-0 inline-block" src="data:image/svg+xml;base64,PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iaXNvLTg4NTktMSI/Pg0KPCEtLSBHZW5lcmF0b3I6IEFkb2JlIElsbHVzdHJhdG9yIDE5LjAuMCwgU1ZHIEV4cG9ydCBQbHVnLUluIC4gU1ZHIFZlcnNpb246IDYuMDAgQnVpbGQgMCkgIC0tPg0KPHN2ZyB2ZXJzaW9uPSIxLjEiIGlkPSJDYXBhXzEiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyIgeG1sbnM6eGxpbms9Imh0dHA6Ly93d3cudzMub3JnLzE5OTkveGxpbmsiIHg9IjBweCIgeT0iMHB4Ig0KCSB2aWV3Qm94PSIwIDAgNTAgNTAiIHN0eWxlPSJlbmFibGUtYmFja2dyb3VuZDpuZXcgMCAwIDUwIDUwOyIgeG1sOnNwYWNlPSJwcmVzZXJ2ZSI+DQo8Y2lyY2xlIHN0eWxlPSJmaWxsOiNENzVBNEE7IiBjeD0iMjUiIGN5PSIyNSIgcj0iMjUiLz4NCjxwb2x5bGluZSBzdHlsZT0iZmlsbDpub25lO3N0cm9rZTojRkZGRkZGO3N0cm9rZS13aWR0aDoyO3N0cm9rZS1saW5lY2FwOnJvdW5kO3N0cm9rZS1taXRlcmxpbWl0OjEwOyIgcG9pbnRzPSIxNiwzNCAyNSwyNSAzNCwxNiANCgkiLz4NCjxwb2x5bGluZSBzdHlsZT0iZmlsbDpub25lO3N0cm9rZTojRkZGRkZGO3N0cm9rZS13aWR0aDoyO3N0cm9rZS1saW5lY2FwOnJvdW5kO3N0cm9rZS1taXRlcmxpbWl0OjEwOyIgcG9pbnRzPSIxNiwxNiAyNSwyNSAzNCwzNCANCgkiLz4NCjxnPg0KPC9nPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjxnPg0KPC9nPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjxnPg0KPC9nPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjxnPg0KPC9nPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjxnPg0KPC9nPg0KPGc+DQo8L2c+DQo8Zz4NCjwvZz4NCjwvc3ZnPg0K">`,
+      pSave: `<img alt="" class="w-5 h-5 shrink-0 inline-block" src="data:image/svg+xml;base64,PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iVVRGLTgiIHN0YW5kYWxvbmU9Im5vIj8+CjwhLS0gR2VuZXJhdG9yOiBBZG9iZSBJbGx1c3RyYXRvciAxOS4wLjAsIFNWRyBFeHBvcnQgUGx1Zy1JbiAuIFNWRyBWZXJzaW9uOiA2LjAwIEJ1aWxkIDApICAtLT4KCjxzdmcKICAgeG1sbnM6ZGM9Imh0dHA6Ly9wdXJsLm9yZy9kYy9lbGVtZW50cy8xLjEvIgogICB4bWxuczpjYz0iaHR0cDovL2NyZWF0aXZlY29tbW9ucy5vcmcvbnMjIgogICB4bWxuczpyZGY9Imh0dHA6Ly93d3cudzMub3JnLzE5OTkvMDIvMjItcmRmLXN5bnRheC1ucyMiCiAgIHhtbG5zOnN2Zz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciCiAgIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyIKICAgeG1sbnM6c29kaXBvZGk9Imh0dHA6Ly9zb2RpcG9kaS5zb3VyY2Vmb3JnZS5uZXQvRFREL3NvZGlwb2RpLTAuZHRkIgogICB4bWxuczppbmtzY2FwZT0iaHR0cDovL3d3dy5pbmtzY2FwZS5vcmcvbmFtZXNwYWNlcy9pbmtzY2FwZSIKICAgdmVyc2lvbj0iMS4xIgogICBpZD0iQ2FwYV8xIgogICB4PSIwcHgiCiAgIHk9IjBweCIKICAgdmlld0JveD0iMCAwIDQ3IDQ3IgogICBzdHlsZT0iZW5hYmxlLWJhY2tncm91bmQ6bmV3IDAgMCA0NyA0NzsiCiAgIHhtbDpzcGFjZT0icHJlc2VydmUiCiAgIHNvZGlwb2RpOmRvY25hbWU9InNhdmUuc3ZnIgogICBpbmtzY2FwZTp2ZXJzaW9uPSIwLjkyLjEgciI+PG1ldGFkYXRhCiAgICAgaWQ9Im1ldGFkYXRhNTciPjxyZGY6UkRGPjxjYzpXb3JrCiAgICAgICAgIHJkZjphYm91dD0iIj48ZGM6Zm9ybWF0PmltYWdlL3N2Zyt4bWw8L2RjOmZvcm1hdD48ZGM6dHlwZQogICAgICAgICAgIHJkZjpyZXNvdXJjZT0iaHR0cDovL3B1cmwub3JnL2RjL2RjbWl0eXBlL1N0aWxsSW1hZ2UiIC8+PC9jYzpXb3JrPjwvcmRmOlJERj48L21ldGFkYXRhPjxkZWZzCiAgICAgaWQ9ImRlZnM1NSIgLz48c29kaXBvZGk6bmFtZWR2aWV3CiAgICAgcGFnZWNvbG9yPSIjZmZmZmZmIgogICAgIGJvcmRlcmNvbG9yPSIjNjY2NjY2IgogICAgIGJvcmRlcm9wYWNpdHk9IjEiCiAgICAgb2JqZWN0dG9sZXJhbmNlPSIxMCIKICAgICBncmlkdG9sZXJhbmNlPSIxMCIKICAgICBndWlkZXRvbGVyYW5jZT0iMTAiCiAgICAgaW5rc2NhcGU6cGFnZW9wYWNpdHk9IjAiCiAgICAgaW5rc2NhcGU6cGFnZXNoYWRvdz0iMiIKICAgICBpbmtzY2FwZTp3aW5kb3ctd2lkdGg9IjgzMCIKICAgICBpbmtzY2FwZTp3aW5kb3ctaGVpZ2h0PSI0ODAiCiAgICAgaWQ9Im5hbWVkdmlldzUzIgogICAgIHNob3dncmlkPSJmYWxzZSIKICAgICBpbmtzY2FwZTp6b29tPSI1LjAyMTI3NjYiCiAgICAgaW5rc2NhcGU6Y3g9IjIzLjUiCiAgICAgaW5rc2NhcGU6Y3k9IjIzLjUiCiAgICAgaW5rc2NhcGU6d2luZG93LXg9IjAiCiAgICAgaW5rc2NhcGU6d2luZG93LXk9IjI4IgogICAgIGlua3NjYXBlOndpbmRvdy1tYXhpbWl6ZWQ9IjAiCiAgICAgaW5rc2NhcGU6Y3VycmVudC1sYXllcj0iQ2FwYV8xIiAvPjxwb2x5Z29uCiAgICAgc3R5bGU9ImZpbGw6IzQyNEE2MDsiCiAgICAgcG9pbnRzPSI0Ni41LDggNDYuNSw0NyAwLjUsNDcgMC41LDAgMzguNSwwICIKICAgICBpZD0icG9seWdvbjIiIC8+PHJlY3QKICAgICB4PSI3LjUiCiAgICAgeT0iMjYiCiAgICAgc3R5bGU9ImZpbGw6I2U2ZTZlNiIKICAgICB3aWR0aD0iMzEiCiAgICAgaGVpZ2h0PSIyMSIKICAgICBpZD0icmVjdDQiIC8+PHJlY3QKICAgICB4PSI3LjUiCiAgICAgeT0iMjYiCiAgICAgc3R5bGU9ImZpbGw6I2U2ZTZlNiIKICAgICB3aWR0aD0iMzEiCiAgICAgaGVpZ2h0PSIxMi4wMzciCiAgICAgaWQ9InJlY3Q2IiAvPjxyZWN0CiAgICAgeD0iOS41IgogICAgIHN0eWxlPSJmaWxsOiNlNmU2ZTYiCiAgICAgd2lkdGg9IjI2IgogICAgIGhlaWdodD0iMTYiCiAgICAgaWQ9InJlY3Q4IiAvPjxnCiAgICAgaWQ9ImcxNiI+PHBhdGgKICAgICAgIHN0eWxlPSJmaWxsOiNGRkZGRkY7IgogICAgICAgZD0iTTEyLjUsMzFoN2MwLjU1MywwLDEtMC40NDcsMS0xcy0wLjQ0Ny0xLTEtMWgtN2MtMC41NTMsMC0xLDAuNDQ3LTEsMVMxMS45NDcsMzEsMTIuNSwzMXoiCiAgICAgICBpZD0icGF0aDEwIiAvPjxwYXRoCiAgICAgICBzdHlsZT0iZmlsbDojZjlmOWY5IgogICAgICAgZD0iTTIyLjUsMzNoLTEwYy0wLjU1MywwLTEsMC40NDctMSwxczAuNDQ3LDEsMSwxaDEwYzAuNTUzLDAsMS0wLjQ0NywxLTFTMjMuMDUzLDMzLDIyLjUsMzN6IgogICAgICAgaWQ9InBhdGgxMiIgLz48L2c+PHJlY3QKICAgICB4PSIyNy41IgogICAgIHk9IjQiCiAgICAgc3R5bGU9ImZpbGw6bm9uZTtzdHJva2U6IzQyNEE2MDtzdHJva2Utd2lkdGg6MjtzdHJva2UtbGluZWNhcDpyb3VuZDtzdHJva2UtbWl0ZXJsaW1pdDoxMDsiCiAgICAgd2lkdGg9IjQiCiAgICAgaGVpZ2h0PSI4IgogICAgIGlkPSJyZWN0MTgiIC8+PHBvbHlnb24KICAgICBzdHlsZT0iZmlsbDojZTZlNmU2IgogICAgIHBvaW50cz0iMjQuNSwxNiA5LjUsMTYgOS41LDAgMTYuNSwwICIKICAgICBpZD0icG9seWdvbjIwIiAvPjxnCiAgICAgaWQ9ImcyMiIgLz48ZwogICAgIGlkPSJnMjQiIC8+PGcKICAgICBpZD0iZzI2IiAvPjxnCiAgICAgaWQ9ImcyOCIgLz48ZwogICAgIGlkPSJnMzAiIC8+PGcKICAgICBpZD0iZzMyIiAvPjxnCiAgICAgaWQ9ImczNCIgLz48ZwogICAgIGlkPSJnMzYiIC8+PGcKICAgICBpZD0iZzM4IiAvPjxnCiAgICAgaWQ9Imc0MCIgLz48ZwogICAgIGlkPSJnNDIiIC8+PGcKICAgICBpZD0iZzQ0IiAvPjxnCiAgICAgaWQ9Imc0NiIgLz48ZwogICAgIGlkPSJnNDgiIC8+PGcKICAgICBpZD0iZzUwIiAvPjwvc3ZnPg==">`,
+    });
+
+    // Cover art generator (CSS gradient SVG thumbnails so nothing breaks offline)
+    function makeCover(label, c1, c2, size = 'w-12 h-12') {
+      if (!label) {
+        return `<div class="cover ${size} rounded-xl bg-slate-200 dark:bg-slate-800 flex items-center justify-center text-slate-400 dark:text-slate-500 shrink-0 border border-slate-300/50 dark:border-slate-700">${icons.disc}</div>`;
+      }
+      return `<div class="cover ${size} rounded-xl shrink-0 flex items-center justify-center text-white font-bold text-xs shadow-sm select-none" style="background: linear-gradient(135deg, ${c1}, ${c2})">${label}</div>`;
+    }
+
+    // =========================================================================
+    // INITIAL MOCK DATA
+    // =========================================================================
+    const initialTracks = [
+      {
+        id: 't1',
+        title: '花になって (Be a flower)',
+        artist: '緑黄色社会',
+        album: '花になって - Single',
+        albumArtist: '緑黄色社会',
+        trackNo: '1',
+        discNo: '1',
+        path: '/music/japanese/ryokuoushoku/花になって/01 花になって.flac',
+        status: 'draft', // 'committed' | 'draft' | 'readonly' | 'offline' | 'readerror'
+        matched: true,
+        cluster: 'J-Pop Singles',
+        cover: ['花', '#e11d48', '#fb7185'],
+        format: 'FLAC',
+        duration: '3:19',
+        hasConflict: true,
+        customTags: { 'GENRE': 'J-Pop\nAnime', 'ORIGINALDATE': '2023-10-29' },
+        draftChanges: { title: '花になって', genre: 'J-Pop\nRock' },
+        artworkState: 'proposed', // 'embedded' | 'proposed' | 'removed' | 'none'
+        embeddedArt: [{ type: 'Front Cover', mime: 'image/jpeg', desc: 'Folder.jpg (1200x1200)' }]
+      },
+      {
+        id: 't2',
+        title: '青春コンプレックス',
+        artist: '結束バンド',
+        album: '結束バンド',
+        albumArtist: '結束バンド',
+        trackNo: '1',
+        discNo: '1',
+        path: '/music/japanese/kessoku_band/01 青春コンプレックス.flac',
+        status: 'committed',
+        matched: true,
+        cluster: 'Bocchi the Rock!',
+        cover: ['結', '#f59e0b', '#d97706'],
+        format: 'FLAC',
+        duration: '3:23',
+        hasConflict: false,
+        customTags: { 'GENRE': 'J-Rock', 'LABEL': 'Aniplex' },
+        draftChanges: null,
+        artworkState: 'embedded',
+        embeddedArt: [{ type: 'Front Cover', mime: 'image/png', desc: 'Cover art' }]
+      },
+      {
+        id: 't3',
+        title: 'ギターと孤独と蒼い惑星',
+        artist: '結束バンド',
+        album: '結束バンド',
+        albumArtist: '結束バンド',
+        trackNo: '5',
+        discNo: '1',
+        path: '/music/japanese/kessoku_band/05 ギターと孤独と蒼い惑星.flac',
+        status: 'committed',
+        matched: false,
+        cluster: 'Bocchi the Rock!',
+        cover: ['結', '#f59e0b', '#d97706'],
+        format: 'FLAC',
+        duration: '3:48',
+        hasConflict: false,
+        customTags: { 'GENRE': 'J-Rock' },
+        draftChanges: null,
+        artworkState: 'embedded',
+        embeddedArt: [{ type: 'Front Cover', mime: 'image/png', desc: 'Cover art' }]
+      },
+      {
+        id: 't4',
+        title: 'Weird Fishes / Arpeggi',
+        artist: 'Radiohead',
+        album: 'In Rainbows',
+        albumArtist: 'Radiohead',
+        trackNo: '4',
+        discNo: '1',
+        path: '/music/rock/radiohead/in_rainbows/04_weird_fishes.flac',
+        status: 'draft',
+        matched: true,
+        cluster: 'Radiohead',
+        cover: ['IR', '#2563eb', '#7c3aed'],
+        format: 'FLAC',
+        duration: '5:18',
+        hasConflict: false,
+        customTags: { 'GENRE': 'Art Rock\nAlternative' },
+        draftChanges: { albumArtist: 'Radiohead' },
+        artworkState: 'embedded',
+        embeddedArt: [{ type: 'Front Cover', mime: 'image/jpeg', desc: 'Front' }, { type: 'Back Cover', mime: 'image/jpeg', desc: 'Back' }]
+      },
+      {
+        id: 't5',
+        title: 'Instant Crush (feat. Julian Casablancas)',
+        artist: 'Daft Punk',
+        album: 'Random Access Memories (10th Anniversary Edition)',
+        albumArtist: 'Daft Punk',
+        trackNo: '5',
+        discNo: '1',
+        path: '/music/electronic/daft_punk/ram_10th/05_instant_crush.flac',
+        status: 'readonly',
+        matched: false,
+        cluster: 'Electronic',
+        cover: null, // missing artwork fallback
+        format: 'WAV (Read-only)',
+        duration: '5:37',
+        hasConflict: false,
+        customTags: {},
+        draftChanges: null,
+        artworkState: 'none',
+        embeddedArt: []
+      },
+      {
+        id: 't6',
+        title: '07_unknown_track_rip.mp3',
+        artist: 'Unknown Artist',
+        album: 'Unsorted Rips',
+        albumArtist: '',
+        trackNo: '7',
+        discNo: '1',
+        path: '/mnt/nas/music/unsorted/07_unknown_track_rip.mp3',
+        status: 'offline',
+        matched: false,
+        cluster: null,
+        cover: null,
+        format: 'MP3',
+        duration: '4:02',
+        hasConflict: false,
+        customTags: {},
+        draftChanges: null,
+        artworkState: 'none',
+        embeddedArt: []
+      },
+      {
+        id: 't7',
+        title: 'Nude (Corrupted Header)',
+        artist: 'Radiohead',
+        album: 'In Rainbows',
+        albumArtist: 'Radiohead',
+        trackNo: '3',
+        discNo: '1',
+        path: '/music/rock/radiohead/in_rainbows/03_nude.flac',
+        status: 'readerror',
+        matched: false,
+        cluster: 'Radiohead',
+        cover: ['IR', '#2563eb', '#7c3aed'],
+        format: 'FLAC',
+        duration: '4:15',
+        hasConflict: false,
+        customTags: {},
+        draftChanges: null,
+        artworkState: 'embedded',
+        embeddedArt: []
+      },
+      {
+        id: 't8',
+        title: '夜に駆ける',
+        artist: 'YOASOBI',
+        album: 'THE BOOK',
+        albumArtist: 'YOASOBI',
+        trackNo: '9',
+        discNo: '1',
+        path: '/music/japanese/yoasobi/the_book/09 夜に駆ける.flac',
+        status: 'committed',
+        matched: true,
+        cluster: 'J-Pop Singles',
+        cover: ['YB', '#be123c', '#9333ea'],
+        format: 'FLAC',
+        duration: '4:21',
+        hasConflict: false,
+        customTags: { 'GENRE': 'J-Pop', 'BPM': '130' },
+        draftChanges: null,
+        artworkState: 'embedded',
+        embeddedArt: [{ type: 'Front Cover', mime: 'image/jpeg', desc: 'Cover' }]
+      },
+    ];
+
+    const state = {
+      theme: 'system', // 'system' | 'light' | 'dark'
+      connection: 'connected', // 'connected' | 'connecting' | 'offline' | 'unreachable'
+      accessMode: 'lan-open', // 'lan-open' | 'password-protected'
+      signedIn: true,
+      simulateLoading: false,
+      simulateError: false,
+
+      view: 'library', // 'library' | 'workspace' | 'search' | 'activity'
+      modal: null, // 'settings' | 'signin' | 'track-editor' | 'bulk-editor' | 'review' | 'scripts' | 'json-interchange' | 'picard-interchange' | 'new-workspace' | 'move-cluster' | 'job-details' | 'conflict-match' | 'ws-menu'
+      toasts: [],
+
+      // Library
+      libMode: 'tracks', // 'albums' | 'artists' | 'tracks'
+      libSearch: '',
+      libSort: 'title', // 'title' | 'artist'
+      libFilter: 'all', // 'all' | 'drafts' | 'unmatched' | 'readerrors' | 'offline'
+      libScope: null, // { type: 'album'|'artist', name: string }
+      libPage: 1,
+      libDemoState: 'normal', // 'normal' | 'empty' | 'no-results' | 'error'
+      libSelected: new Set(),
+
+      // Tracks DB
+      tracks: JSON.parse(JSON.stringify(initialTracks)),
+
+      // Workspace
+      workspaces: [
+        { id: 'ws1', name: 'Weekend Cleanup', trackIds: ['t1', 't2', 't3', 't4', 't5'] },
+        { id: 'ws2', name: 'Japanese FLACs', trackIds: ['t1', 't2', 't8'] }
+      ],
+      activeWsId: 'ws1',
+      wsFilter: 'all', // 'all' | 'matched' | 'unmatched'
+      wsSelected: new Set(['t1', 't4']),
+      wsPage: 1,
+
+      // Single-Track Editor
+      editingTrackId: null,
+      editorArtTab: 'current', // 'current' | 'proposed' | 'removed'
+      editorInvOpen: false,
+      editorMbidInput: 'e7d3f1a2-4c9b-41a2-8b3d-9f0a12345678',
+      editorCoverSearchState: 'idle', // 'idle' | 'loading' | 'results' | 'empty' | 'error'
+      editorAddTagName: '',
+      editorShowConflict: true,
+
+      // Bulk Editor
+      bulkScope: 'workspace', // 'workspace' | 'album'
+      bulkTagInput: 'GENRE',
+      bulkInspected: true,
+      bulkReplaceText: 'J-Rock\nAnime',
+      bulkStagedNotice: false,
+
+      // Search & Match (MusicBrainz)
+      mbEntity: 'releases', // 'releases' | 'recordings' | 'artists'
+      mbQuery: '結束バンド',
+      mbState: 'results', // 'results' | 'loading' | 'empty' | 'unconfigured' | 'error'
+      mbMappingOpen: false,
+      mbPreviewCovers: false,
+      mbSelectedRelease: null,
+
+      // Scripts
+      scriptPreset: 'clean-tags',
+      scriptNewPresetName: '',
+      scriptPresetError: '',
+      scriptAllowMoves: false,
+      scriptText: `$if2(%albumartist%,%artist%)/%album% ($left(%date%,4))/%tracknumber%. %title%\n$set(genre,$upper(%genre%))`,
+      scriptRefOpen: false,
+      scriptRefSearch: '',
+      scriptPreviewType: 'tag', // 'tag' | 'filename'
+      scriptPreviewState: 'ready', // 'ready' | 'pending' | 'cancelled' | 'failed' | 'timeout' | 'nochange'
+
+      // Review & Commit
+      reviewMode: 'commit', // 'commit' | 'rollback'
+      reviewTrackIds: ['t1', 't4'],
+
+      // Activity & Roots
+      roots: [
+        { id: 'r1', label: 'Primary NAS (/music)', avail: 'Available', state: 'Idle', lastScan: '12 mins ago', paused: false },
+        { id: 'r2', label: 'USB Archive (/mnt/archive)', avail: 'Offline', state: 'Paused', lastScan: '3 days ago', paused: true },
+      ],
+      jobs: [
+        { id: 'j1', type: 'Commit Tags', state: 'running', progress: '2 / 3 files', written: 2, failed: 0, time: 'Just now', canRollback: false, files: ['/music/japanese/ryokuoushoku/花になって/01 花になって.flac — Written', '/music/rock/radiohead/in_rainbows/04_weird_fishes.flac — Written', '/music/rock/radiohead/in_rainbows/03_nude.flac — Processing...'] },
+        { id: 'j2', type: 'Library Scan', state: 'completed', progress: '8 / 8 tracks', written: 8, failed: 0, time: '12 mins ago', canRollback: false, files: ['Root Primary NAS scanned cleanly. 0 new errors.'] },
+        { id: 'j3', type: 'Commit Tags', state: 'partial', progress: '4 / 5 files', written: 4, failed: 1, time: '1 hour ago', canRollback: true, files: ['4 files written cleanly.', 'FAILED: /mnt/nas/music/unsorted/07_unknown_track_rip.mp3 — File offline/unreachable.'] },
+        { id: 'j4', type: 'Filename Rename', state: 'interrupted', progress: '1 / 4 files', written: 1, failed: 0, time: 'Yesterday', canRollback: false, files: ['Service restarted mid-write. Reconcile required.'] },
+      ],
+      jobPage: 1,
+      activeJobId: null,
+      jobFilePage: 1,
+
+      // Interchange feedback
+      jsonFeedback: '',
+      picardFeedback: null,
+    };
+
+    // =========================================================================
+    // HELPERS
+    // =========================================================================
+    function applyTheme() {
+      return document.documentElement.classList.add('dark'); // Darkly is a dark theme
+      const root = document.documentElement;
+      if (state.theme === 'dark') {
+        root.classList.add('dark');
+      } else if (state.theme === 'light') {
+        root.classList.remove('dark');
+      } else {
+        const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+        root.classList.toggle('dark', prefersDark);
+      }
+    }
+
+    function setTheme(t) {
+      state.theme = t;
+      applyTheme();
+      render();
+    }
+
+    function showToast(message, actionLabel = null, onAction = null) {
+      const id = Date.now() + Math.random();
+      state.toasts.push({ id, message, actionLabel, onAction });
+      render();
+      setTimeout(() => {
+        state.toasts = state.toasts.filter(t => t.id !== id);
+        render();
+      }, 4200);
+    }
+
+    function activeWorkspace() {
+      return state.workspaces.find(w => w.id === state.activeWsId) || state.workspaces[0];
+    }
+
+    function getDraftCount() {
+      return state.tracks.filter(t => t.status === 'draft' || t.draftChanges).length;
+    }
+
+    // Small wrapper so badges can be sized in one place
+    function statusBadge(status, hasConflict = false) {
+      return `<span class="status-badge">${fullBadge(status, hasConflict)}</span>`;
+    }
+    function fullBadge(status, hasConflict = false) {
+      if (hasConflict) {
+        return `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 border border-amber-300/60 dark:border-amber-700/50">${icons.alertTriangle} Conflict</span>`;
+      }
+      switch (status) {
+        case 'draft':
+          return `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">${icons.edit} Draft</span>`;
+        case 'committed':
+          return `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300">${icons.check} Committed</span>`;
+        case 'readonly':
+          return `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300">${icons.lock} Read-only</span>`;
+        case 'offline':
+          return `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-rose-100 text-rose-800 dark:bg-rose-900/40 dark:text-rose-300">${icons.wifiOff} Offline</span>`;
+        case 'readerror':
+          return `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-rose-100 text-rose-800 dark:bg-rose-900/40 dark:text-rose-300">${icons.alertTriangle} Read error</span>`;
+        default:
+          return '';
+      }
+    }
+
+    function connectionPill() {
+      const c = state.connection;
+      const down = c === 'offline' || c === 'unreachable';
+      const dot = down ? 'bg-rose-500' : c === 'connecting' ? 'bg-amber-500 animate-pulse' : 'bg-emerald-500';
+      const name = down ? 'Disconnected' : c === 'connecting' ? 'Connecting' : 'Connected';
+      return `
+        <button onclick="state.modal='settings'; render()" aria-label="${name}" title="${name}" class="inline-flex items-center justify-end gap-1.5 min-w-[40px] min-h-[40px]">
+          ${down ? '<span class="text-xs font-semibold text-rose-600 dark:text-rose-400">Disconnected</span>' : ''}
+          <span class="w-3 h-3 rounded-full ${dot}"></span>
+        </button>`;
+    }
+
+    // =========================================================================
+    // VIEW RENDERERS
+    // =========================================================================
+
+    function renderHeader() {
+      const titles = { library: 'Library', workspace: 'Workspace', search: 'Search & Match', activity: 'Activity' };
+      const title = titles[state.view] || 'Picarr';
+      return `
+        <header class="shrink-0 flex items-center justify-between px-4 py-2.5 bg-white/90 dark:bg-slate-900/90 backdrop-blur border-b border-slate-200/80 dark:border-slate-800 z-20">
+          <button onclick="state.view='library'; state.libScope=null; state.modal=null; render()" class="flex items-center gap-2 text-left group focus-visible:rounded-lg">
+            <img alt="" class="w-8 h-8 object-contain" src="data:image/svg+xml;base64,PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iVVRGLTgiIHN0YW5kYWxvbmU9Im5vIj8+CjwhLS0gR2VuZXJhdG9yOiBBZG9iZSBJbGx1c3RyYXRvciAxNy4wLjAsIFNWRyBFeHBvcnQgUGx1Zy1JbiAuIFNWRyBWZXJzaW9uOiA2LjAwIEJ1aWxkIDApICAtLT4KCjxzdmcKICAgeG1sbnM6ZGM9Imh0dHA6Ly9wdXJsLm9yZy9kYy9lbGVtZW50cy8xLjEvIgogICB4bWxuczpjYz0iaHR0cDovL2NyZWF0aXZlY29tbW9ucy5vcmcvbnMjIgogICB4bWxuczpyZGY9Imh0dHA6Ly93d3cudzMub3JnLzE5OTkvMDIvMjItcmRmLXN5bnRheC1ucyMiCiAgIHhtbG5zOnN2Zz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciCiAgIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyIKICAgeG1sbnM6c29kaXBvZGk9Imh0dHA6Ly9zb2RpcG9kaS5zb3VyY2Vmb3JnZS5uZXQvRFREL3NvZGlwb2RpLTAuZHRkIgogICB4bWxuczppbmtzY2FwZT0iaHR0cDovL3d3dy5pbmtzY2FwZS5vcmcvbmFtZXNwYWNlcy9pbmtzY2FwZSIKICAgdmVyc2lvbj0iMS4xIgogICBpZD0iTGF5ZXJfMSIKICAgeD0iMHB4IgogICB5PSIwcHgiCiAgIHdpZHRoPSIxMDAiCiAgIGhlaWdodD0iMTAwIgogICB2aWV3Qm94PSIwIDAgMTAwIDEwMCIKICAgZW5hYmxlLWJhY2tncm91bmQ9Im5ldyAwIDAgMjQ1IDEwMCIKICAgeG1sOnNwYWNlPSJwcmVzZXJ2ZSIKICAgaW5rc2NhcGU6dmVyc2lvbj0iMC45MSByMTM3MjUiCiAgIHNvZGlwb2RpOmRvY25hbWU9IlBpY2FyZF9sb2dvX3NtYWxsX25vX3RleHQuc3ZnIj48bWV0YWRhdGEKICAgICBpZD0ibWV0YWRhdGE2NSI+PHJkZjpSREY+PGNjOldvcmsKICAgICAgICAgcmRmOmFib3V0PSIiPjxkYzpmb3JtYXQ+aW1hZ2Uvc3ZnK3htbDwvZGM6Zm9ybWF0PjxkYzp0eXBlCiAgICAgICAgICAgcmRmOnJlc291cmNlPSJodHRwOi8vcHVybC5vcmcvZGMvZGNtaXR5cGUvU3RpbGxJbWFnZSIgLz48ZGM6dGl0bGU+PC9kYzp0aXRsZT48L2NjOldvcms+PC9yZGY6UkRGPjwvbWV0YWRhdGE+PGRlZnMKICAgICBpZD0iZGVmczYzIiAvPjxzb2RpcG9kaTpuYW1lZHZpZXcKICAgICBwYWdlY29sb3I9IiNmZmZmZmYiCiAgICAgYm9yZGVyY29sb3I9IiM2NjY2NjYiCiAgICAgYm9yZGVyb3BhY2l0eT0iMSIKICAgICBvYmplY3R0b2xlcmFuY2U9IjEwIgogICAgIGdyaWR0b2xlcmFuY2U9IjEwIgogICAgIGd1aWRldG9sZXJhbmNlPSIxMCIKICAgICBpbmtzY2FwZTpwYWdlb3BhY2l0eT0iMCIKICAgICBpbmtzY2FwZTpwYWdlc2hhZG93PSIyIgogICAgIGlua3NjYXBlOndpbmRvdy13aWR0aD0iMTIyMSIKICAgICBpbmtzY2FwZTp3aW5kb3ctaGVpZ2h0PSI3MjUiCiAgICAgaWQ9Im5hbWVkdmlldzYxIgogICAgIHNob3dncmlkPSJmYWxzZSIKICAgICBmaXQtbWFyZ2luLWxlZnQ9IjIiCiAgICAgZml0LW1hcmdpbi10b3A9IjIiCiAgICAgZml0LW1hcmdpbi1yaWdodD0iMiIKICAgICBmaXQtbWFyZ2luLWJvdHRvbT0iMiIKICAgICBpbmtzY2FwZTp6b29tPSIxIgogICAgIGlua3NjYXBlOmN4PSItMTkuNSIKICAgICBpbmtzY2FwZTpjeT0iNTAiCiAgICAgaW5rc2NhcGU6d2luZG93LXg9IjAiCiAgICAgaW5rc2NhcGU6d2luZG93LXk9IjAiCiAgICAgaW5rc2NhcGU6d2luZG93LW1heGltaXplZD0iMCIKICAgICBpbmtzY2FwZTpjdXJyZW50LWxheWVyPSJnNSIgLz48ZwogICAgIGlkPSJnMyIgLz48ZwogICAgIGlkPSJnNSI+PGcKICAgICAgIGlkPSJnNyIKICAgICAgIHRyYW5zZm9ybT0idHJhbnNsYXRlKDUuNSwwKSI+PHBvbHlnb24KICAgICAgICAgcG9pbnRzPSI0Niw5OCA4Nyw3NCA4NywyNiA0NiwyICIKICAgICAgICAgaWQ9InBvbHlnb245IgogICAgICAgICBzdHlsZT0iZmlsbDojZWI3NDNiIiAvPjxwb2x5Z29uCiAgICAgICAgIHBvaW50cz0iMiwyNiAyLDc0IDQzLDk4IDQzLDIgIgogICAgICAgICBpZD0icG9seWdvbjExIgogICAgICAgICBzdHlsZT0iZmlsbDojNzcxYjg1IiAvPjxwYXRoCiAgICAgICAgIGQ9Im0gNzguMjgxLDU4LjA4NyBjIC0xLjIzOSwtMS45NyAtMy4zOCwtMy4xNDggLTUuNzE4LC0zLjE0OCAtMC42NjYsMCAtMS4zMjQsMC4xMDMgLTEuOTU2LDAuMjk1IC0yLjYzMiwtMy4xMjUgLTUuODE5LC00Ljc3NSAtOC42MDIsLTUuNjM2IDIuMjM1LC0xLjcxNCA0LjIwOCwtMy43NzEgNS45MDksLTYuMTUzIDEuNzQsMC4zOTQgMy42MywwLjEyNyA1LjE2MiwtMC44MzIgMy4xNTgsLTIuMDA2IDQuMTAzLC02LjE5NyAyLjEwNCwtOS4zNDggLTEuMjQ5LC0xLjk3NSAtMy4zOSwtMy4xNTIgLTUuNzI0LC0zLjE1MiAtMS4yODMsMCAtMi41MzMsMC4zNjMgLTMuNjE2LDEuMDUgLTMuMTQ2LDEuOTkxIC00LjA5Myw2LjE4MSAtMi4xMDUsOS4zMzYgMC4xMywwLjIwNyAwLjI3LDAuNDA0IDAuNDIyLDAuNTk2IC0yLjUxNCwzLjQ0MiAtNS43MDgsNi4wNTYgLTkuNTE5LDcuNzg1IGwgLTAuMDE0LDAuMDA0IEMgNTEuMDkzLDUwLjQ4NyA0OSw1MSA0Niw1MSBsIDAsNSBjIDQsMCA1LjkzMSwtMS4xMjUgMTAuMDE2LC0yLjg5OCAxLjM2NiwtMC4wMjQgNi45NjIsMC4xODQgMTAuOTkxLDQuNzQ3IC0xLjUwNywyLjE2NCAtMS42NTUsNS4xMDggLTAuMTYsNy40NzEgMS4yNDEsMS45NyAzLjM4MiwzLjE1IDUuNzIxLDMuMTUgMS4yNzgsMCAyLjUyNCwtMC4zNiAzLjYwNywtMS4wNDQgMS41MzgsLTAuOTc1IDIuNTk5LC0yLjQ4MiAyLjk5NSwtNC4yNTIgMC4zOTYsLTEuNzYxIDAuMDc4LC0zLjU2OCAtMC44ODksLTUuMDg3IHogTSA2OC4wNjEsMzQuNjcgYyAwLjQyMywtMC4yNjYgMC45MDEsLTAuNDA1IDEuMzk2LC0wLjQwNSAwLjkwMywwIDEuNzMxLDAuNDU2IDIuMjE5LDEuMjI0IDAuNzcyLDEuMjE0IDAuNDAzLDIuODM2IC0wLjgxOCwzLjYxIC0wLjQxLDAuMjYxIC0wLjg5NiwwLjM5OSAtMS4zODcsMC4zOTkgLTAuNDkzLDAgLTAuOTc0LC0wLjEzNCAtMS4zOSwtMC4zOTEgLTAuMzQzLC0wLjIxMyAtMC42MjUsLTAuNDg5IC0wLjgzMiwtMC44MTcgLTAuNzcxLC0xLjIyNiAtMC40MDcsLTIuODQ3IDAuODEyLC0zLjYyIHogbSA3LjA1OCwyNy42IGMgLTAuMTU0LDAuNjg3IC0wLjU2NCwxLjI3IC0xLjE2MSwxLjY0NSAtMC40MTMsMC4yNjQgLTAuODk2LDAuNDA2IC0xLjM5MSwwLjQwNiAtMC45MDYsMCAtMS43MzEsLTAuNDU3IC0yLjIxLC0xLjIxOCAtMC43NDUsLTEuMTggLTAuNDQxLC0yLjcyNyAwLjY5MSwtMy41MjggbCAwLjExNywtMC4wNzggYyAxLjIwOCwtMC43NjYgMi44NjYsLTAuMzY3IDMuNjA4LDAuODA4IDAuMzc4LDAuNTkxIDAuNDk4LDEuMjg2IDAuMzQ2LDEuOTY1IHoiCiAgICAgICAgIGlkPSJwYXRoMTMiCiAgICAgICAgIGlua3NjYXBlOmNvbm5lY3Rvci1jdXJ2YXR1cmU9IjAiCiAgICAgICAgIHN0eWxlPSJmaWxsOiNmZmZlZGIiIC8+PGcKICAgICAgICAgaWQ9ImcxNSI+PHBhdGgKICAgICAgICAgICBkPSJtIDI3LjEyNSwyNi40NjcgLTEyLjEsNS44MzIgLTYuNTY0LDM1LjI4OSAxMS41NiwtMi45MzIgOS43Myw2Ljg5MyA2LjU2NywtMzUuMjkgLTkuMTkzLC05Ljc5MiB6IG0gLTMuMDQsMTYuMDczIGMgLTIuMDM0LC0wLjM3OSAtMy4zNzgsLTIuMzM2IC0yLjk5OSwtNC4zNyAwLjM3OSwtMi4wMzcgMi4zMzYsLTMuMzggNC4zNzEsLTMuMDAxIDIuMDM2LDAuMzc5IDMuMzc5LDIuMzM2IDMuMDAyLDQuMzczIC0wLjM4LDIuMDM0IC0yLjMzOCwzLjM3NyAtNC4zNzQsMi45OTggeiIKICAgICAgICAgICBpZD0icGF0aDE3IgogICAgICAgICAgIGlua3NjYXBlOmNvbm5lY3Rvci1jdXJ2YXR1cmU9IjAiCiAgICAgICAgICAgc3R5bGU9ImZpbGw6I2I2NmJjMiIgLz48cGF0aAogICAgICAgICAgIGQ9Im0gMzUuMzUyLDI2LjU4NyBjIC0yLjc4MywwLjg2IC01Ljk3MSwyLjUxMSAtOC42MDMsNS42MzYgLTAuNjMyLC0wLjE5MiAtMS4yOSwtMC4yOTUgLTEuOTU2LC0wLjI5NSAtMi4zMzgsMCAtNC40NzgsMS4xNzkgLTUuNzE4LDMuMTQ4IC0wLjk2NywxLjUyIC0xLjI4NSwzLjMyNiAtMC44ODksNS4wODcgMC4zOTYsMS43NjkgMS40NTcsMy4yNzcgMi45OTUsNC4yNTIgMS4wODMsMC42ODQgMi4zMjksMS4wNDQgMy42MDgsMS4wNDQgMi4zMzksMCA0LjQ3OSwtMS4xODEgNS43MjEsLTMuMTUgMS40OTUsLTIuMzYyIDEuMzQ3LC01LjMwNyAtMC4xNiwtNy40NzEgQyAzNC4zNzksMzAuMjc2IDQxLjYzNCwyOS44MTcgNDMsMjkuODQgbCAwLC00LjQ0MiBjIC0yLjQ1OCwtMC4xNDcgLTQuODY1LDAuMzI5IC03LjY0OCwxLjE4OSB6IG0gLTEyLjc3LDEwLjcwNiBjIDAuNzQyLC0xLjE3NSAyLjQsLTEuNTczIDMuNjA4LC0wLjgwOCBsIDAuMTE3LDAuMDc4IGMgMS4xMzMsMC44MDIgMS40MzcsMi4zNDkgMC42OTEsMy41MjggLTAuNDc5LDAuNzYxIC0xLjMwNCwxLjIxOCAtMi4yMSwxLjIxOCAtMC40OTQsMCAtMC45NzgsLTAuMTQzIC0xLjM5MSwtMC40MDYgQyAyMi44LDQwLjUyOCAyMi4zOSwzOS45NDUgMjIuMjM2LDM5LjI1OCAyMi4wODUsMzguNTggMjIuMjA1LDM3Ljg4NSAyMi41ODIsMzcuMjkzIFoiCiAgICAgICAgICAgaWQ9InBhdGgxOSIKICAgICAgICAgICBpbmtzY2FwZTpjb25uZWN0b3ItY3VydmF0dXJlPSIwIgogICAgICAgICAgIHN0eWxlPSJmaWxsOiNmZmZlZGIiIC8+PC9nPjwvZz48ZwogICAgICAgaWQ9ImcyMSIgLz48ZwogICAgICAgaWQ9ImczNyIgLz48L2c+PC9zdmc+">
+            <div>
+              <div class="text-[11px] font-bold tracking-wider uppercase text-indigo-600 dark:text-indigo-400 leading-none">Picarr</div>
+              <div class="text-sm font-semibold text-slate-900 dark:text-white leading-tight">${title}</div>
+            </div>
+          </button>
+          <div class="flex items-center gap-2">
+            ${connectionPill()}
+          </div>
+        </header>
+      `;
+    }
+
+    function renderBottomNav() {
+      const wsDrafts = getDraftCount();
+      const hasRunning = state.jobs.some(j => j.state === 'running');
+      const items = [
+        { id: 'library', label: 'Library', icon: icons.library },
+        { id: 'workspace', label: 'Workspace', icon: icons.layers, badge: wsDrafts > 0 ? wsDrafts : null },
+        { id: 'search', label: 'Search', icon: icons.search },
+        { id: 'activity', label: 'Activity', icon: icons.activity, dot: hasRunning },
+      ];
+      return `
+        <nav class="shrink-0 grid grid-cols-4 bg-white/95 dark:bg-slate-900/95 backdrop-blur border-t border-slate-200 dark:border-slate-800 pb-safe px-2 py-1 z-20">
+          ${items.map(item => {
+            const active = state.view === item.id;
+            return `
+              <button onclick="state.view='${item.id}'; render()" class="relative flex flex-col items-center justify-center gap-0.5 py-2 rounded-xl transition touch-target ${active ? 'text-indigo-600 dark:text-indigo-400 bg-indigo-50/70 dark:bg-indigo-950/40' : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'}">
+                <div class="relative">
+                  ${item.icon}
+                  ${item.badge ? `<span class="absolute -top-1.5 -right-2.5 min-w-[18px] h-[18px] px-1 rounded-full bg-amber-500 text-white text-[10px] font-bold flex items-center justify-center">${item.badge}</span>` : ''}
+                  ${item.dot ? `<span class="absolute -top-0.5 -right-1 w-2.5 h-2.5 rounded-full bg-indigo-500 ring-2 ring-white dark:ring-slate-900 animate-pulse"></span>` : ''}
+                </div>
+                <span class="text-[11px] font-medium">${item.label}</span>
+              </button>
+            `;
+          }).join('')}
+        </nav>
+      `;
+    }
+
+    // -------------------------------------------------------------------------
+    // LIBRARY VIEW
+    // -------------------------------------------------------------------------
+    // Albums grouped under collapsible artists, built for 500+ albums
+    const openArtists = new Set();
+    const esc = v => String(v).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');
+    function albumGroups() {
+      const f = state.libFilter, groups = new Map();
+      const add = (artist, album, cover, n, sample) => {
+        if (!groups.has(artist)) groups.set(artist, new Map());
+        const g = groups.get(artist);
+        if (!g.has(album)) g.set(album, { cover, count: 0, sample });
+        g.get(album).count += n;
+      };
+      state.tracks.filter(t => f === 'all' || (f === 'drafts' && t.status === 'draft') || (f === 'unmatched' && !t.matched) || (f === 'readerrors' && t.status === 'readerror') || (f === 'offline' && t.status === 'offline'))
+        .forEach(t => add(t.albumArtist || t.artist, t.album, t.cover, 1, false));
+      if (state.demoBig && f === 'all') for (let i = 0; i < 520; i++)
+        add('Sample Artist ' + String(Math.floor(i / 4) + 1).padStart(3, '0'), 'Sample Album ' + (i + 1), null, 10, true);
+      return [...groups].sort((a, b) => a[0].localeCompare(b[0]));
+    }
+    function renderAlbumsByArtist() {
+      const groups = albumGroups(), total = groups.reduce((n, g) => n + g[1].size, 0);
+      setTimeout(() => filterAlbums(state.libSearch));
+      return `
+        <div class="flex items-center justify-between text-xs text-slate-500">
+          <span>${groups.length} artists, ${total} albums</span>
+          <button onclick="toggleAllArtists()" class="px-2 font-semibold text-indigo-600 dark:text-indigo-400">Expand or collapse all</button>
+        </div>
+        <div id="album-list" class="-mx-4 divide-y divide-slate-200 dark:divide-slate-800">
+          ${groups.map(([artist, albums]) => `
+            <details data-artist="${esc(artist)}" ${openArtists.has(artist) ? 'open' : ''} ontoggle="if(!state.libSearch.trim()) openArtists[this.open?'add':'delete'](this.dataset.artist)">
+              <summary class="flex items-center gap-2 min-h-[32px] px-3">
+                <span class="chev text-slate-400">${icons.chevronRight}</span>
+                <span class="flex-1 min-w-0 truncate text-sm font-semibold">${esc(artist)}</span>
+                <span class="text-xs text-slate-500">${albums.size}</span>
+              </summary>
+              ${[...albums].sort((a, b) => a[0].localeCompare(b[0])).map(([name, a]) => `
+                <button data-album="${esc(name)}" data-sample="${a.sample}" onclick="openAlbum(this)" class="w-full flex items-center h-[52px] overflow-hidden text-left bg-slate-50 dark:bg-slate-950 border-t border-slate-200 dark:border-slate-800">
+                  ${a.cover ? makeCover(a.cover[0], a.cover[1], a.cover[2], 'w-[48px] h-[48px]') : makeCover(null, '', '', 'w-[48px] h-[48px]')}
+                  <div class="flex-1 min-w-0 px-2">
+                    <div class="text-xs font-semibold truncate !leading-4">${esc(name)}</div>
+                    <div class="flex items-center gap-1 overflow-hidden whitespace-nowrap">
+                      <span class="min-w-0 truncate text-xs text-slate-500 dark:text-slate-400">${a.count} track${a.count === 1 ? '' : 's'}</span>
+                    </div>
+                  </div>
+                  <span class="w-10 self-stretch flex items-center justify-center shrink-0 text-slate-400 border-l border-slate-200 dark:border-slate-800">${icons.chevronRight}</span>
+                </button>`).join('')}
+            </details>`).join('')}
+        </div>`;
+    }
+    function openAlbum(el) {
+      if (el.dataset.sample === 'true') return showToast('Sample album, no tracks');
+      state.libScope = { type: 'album', name: el.dataset.album };
+      state.libMode = 'tracks'; state.libSearch = ''; render();
+    }
+    function toggleAllArtists() {
+      const all = [...document.querySelectorAll('#album-list details')], open = all.some(d => !d.open);
+      all.forEach(d => { d.open = open; openArtists[open ? 'add' : 'delete'](d.dataset.artist); });
+    }
+    function filterAlbums(value) {
+      const q = value.trim().toLowerCase();
+      document.querySelectorAll('#album-list details').forEach(d => {
+        const artistHit = d.dataset.artist.toLowerCase().includes(q);
+        let any = false;
+        d.querySelectorAll('[data-album]').forEach(b => {
+          const hit = artistHit || b.dataset.album.toLowerCase().includes(q);
+          b.style.display = hit ? '' : 'none'; any = any || hit;
+        });
+        d.style.display = any ? '' : 'none';
+        d.open = q ? any : openArtists.has(d.dataset.artist);
+      });
+    }
+
+    function trackRow(t, checked, toggle, extra) {
+      const c = t.cover ? makeCover(t.cover[0], t.cover[1], t.cover[2], 'w-[40px] h-[40px]') : makeCover(null, '', '', 'w-[40px] h-[40px]');
+      return `
+        <div data-row class="flex items-center h-[40px] overflow-hidden ${checked ? 'bg-indigo-100 dark:bg-indigo-900' : 'bg-slate-50 dark:bg-slate-950'}">
+          ${c}
+          <div class="flex-1 min-w-0 px-2">
+            <div class="text-xs font-semibold truncate !leading-4">${t.title}</div>
+            <div class="flex items-center gap-1 overflow-hidden whitespace-nowrap">
+              <span class="min-w-0 truncate text-xs text-slate-500 dark:text-slate-400">${t.artist}${extra ? ', ' + extra : ''}</span>
+              <span class="shrink-0 flex items-center gap-1">${statusBadge(t.status, t.hasConflict)}${t.matched ? '' : '<span class="text-[11px] text-slate-500">Unmatched</span>'}</span>
+            </div>
+          </div>
+          <label class="w-9 self-stretch flex items-center justify-center shrink-0"><input type="checkbox" ${checked ? 'checked' : ''} onchange="${toggle}('${t.id}')" class="accent-indigo-600" aria-label="Select ${t.title}" /></label>
+          <button onclick="openTrackEditor('${t.id}')" class="w-10 self-stretch flex items-center justify-center shrink-0 border-l border-slate-200 dark:border-slate-800" aria-label="Edit ${t.title}">${icons.edit}</button>
+        </div>`;
+    }
+
+    function renderLibrary() {
+      if (state.simulateLoading) {
+        return `
+          <div class="flex-1 flex flex-col items-center justify-center p-8 text-center gap-3">
+            <div class="w-9 h-9 border-4 border-indigo-200 border-t-indigo-600 rounded-full animate-spin"></div>
+            <p class="text-sm font-medium text-slate-600 dark:text-slate-300">Loading library view…</p>
+          </div>`;
+      }
+      if (state.simulateError || state.libDemoState === 'error') {
+        return `
+          <div class="flex-1 flex flex-col items-center justify-center p-6 text-center gap-3">
+            <div class="w-12 h-12 rounded-2xl bg-rose-100 dark:bg-rose-900/30 text-rose-600 dark:text-rose-400 flex items-center justify-center">${icons.alertTriangle}</div>
+            <h3 class="text-base font-semibold">Read error loading library</h3>
+            <p class="text-xs text-slate-500 dark:text-slate-400 max-w-[260px]">The service returned an I/O error while reading track metadata.</p>
+            <button onclick="state.simulateError=false; state.libDemoState='normal'; render()" class="mt-1 px-4 py-2.5 rounded-xl bg-indigo-600 text-white text-sm font-semibold shadow-sm touch-target">Retry loading</button>
+          </div>`;
+      }
+
+      // Compute albums & artists
+      const albumMap = {};
+      const artistMap = {};
+      state.tracks.forEach(t => {
+        if (!albumMap[t.album]) albumMap[t.album] = { name: t.album, artist: t.albumArtist || t.artist, cover: t.cover, count: 0 };
+        albumMap[t.album].count++;
+        if (!artistMap[t.artist]) artistMap[t.artist] = { name: t.artist, count: 0 };
+        artistMap[t.artist].count++;
+      });
+      let albums = Object.values(albumMap).sort((a, b) => state.libSort === 'title' ? a.name.localeCompare(b.name) : a.artist.localeCompare(b.artist));
+      let artists = Object.values(artistMap).sort((a, b) => a.name.localeCompare(b.name));
+
+      // Filter tracks
+      let tracks = state.tracks.filter(t => {
+        if (state.libScope) {
+          if (state.libScope.type === 'album' && t.album !== state.libScope.name) return false;
+          if (state.libScope.type === 'artist' && t.artist !== state.libScope.name) return false;
+        }
+        if (state.libFilter === 'drafts' && t.status !== 'draft') return false;
+        if (state.libFilter === 'unmatched' && t.matched) return false;
+        if (state.libFilter === 'readerrors' && t.status !== 'readerror') return false;
+        if (state.libFilter === 'offline' && t.status !== 'offline') return false;
+        if (state.libSearch.trim()) {
+          const q = state.libSearch.toLowerCase();
+          return t.title.toLowerCase().includes(q) || t.artist.toLowerCase().includes(q) || t.album.toLowerCase().includes(q);
+        }
+        return true;
+      });
+
+      const wsName = activeWorkspace().name;
+      const selCount = state.libSelected.size;
+
+      return `
+        <div class="flex-1 flex flex-col min-h-0 relative">
+          <!-- Sticky Controls -->
+          <div class="px-4 pt-3 pb-2 space-y-2.5 bg-white dark:bg-slate-900 border-b border-slate-100 dark:border-slate-800/80 shrink-0">
+            <!-- Search & Sort -->
+            <form onsubmit="event.preventDefault(); render();" class="flex items-center gap-2">
+              <div class="relative flex-1">
+                <input type="text" value="${state.libSearch}" oninput="state.libSearch=this.value; filterAlbums(this.value)" placeholder="Search tracks, albums, 日本語…" class="w-full pl-9 pr-8 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm focus:bg-white dark:focus:bg-slate-900 border border-transparent focus:border-indigo-500 transition" />
+                <span class="absolute left-3 inset-y-0 flex items-center text-slate-400">${icons.search}</span>
+                ${state.libSearch ? `<button type="button" onclick="state.libSearch=''; render()" class="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-600">${icons.x}</button>` : ''}
+              </div>
+              <select ${state.libMode==='albums'?'hidden':''} onchange="state.libSort=this.value; render()" aria-label="Album sort" class="px-2.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 border border-transparent">
+                <option value="title" ${state.libSort==='title'?'selected':''}>Sort: Title</option>
+                <option value="artist" ${state.libSort==='artist'?'selected':''}>Sort: Artist</option>
+              </select>
+            </form>
+
+            <!-- Browse Mode Segmented Control -->
+            <div class="grid grid-cols-3 p-1 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold">
+              ${['albums', 'artists', 'tracks'].map(m => `
+                <button onclick="state.libMode='${m}'; render()" class="py-2 rounded-lg capitalize transition ${state.libMode===m ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm' : 'text-slate-500 dark:text-slate-400'}">${m}</button>
+              `).join('')}
+            </div>
+
+            <!-- Filter Chips -->
+            <div id="filter-chips" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+              ${[
+                ['all', 'All'],
+                ['drafts', 'Drafts'],
+                ['unmatched', 'Unmatched'],
+                ['readerrors', 'Errors'],
+                ['offline', 'Offline'],
+              ].map(([id, label]) => `
+                <button onclick="state.libFilter='${id}'; render()" class="shrink-0 px-3 py-1.5 rounded-full text-xs font-medium border transition ${state.libFilter===id ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'}">${label}</button>
+              `).join('')}
+            </div>
+          </div>
+
+          <!-- Active Scope Banner -->
+          ${state.libScope ? `
+            <div class="px-4 py-2.5 bg-indigo-50 dark:bg-indigo-950/50 border-b border-indigo-200/70 dark:border-indigo-900 shrink-0 animate-fade-in">
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2 min-w-0">
+                  <button onclick="state.libScope=null; state.libMode='albums'; render()" class="p-1.5 -ml-1.5 rounded-lg hover:bg-indigo-100 dark:hover:bg-indigo-900 text-indigo-700 dark:text-indigo-300" aria-label="Back to parent view">${icons.arrowLeft}</button>
+                  <div class="min-w-0">
+                    <div class="text-xs font-semibold text-indigo-900 dark:text-indigo-100 truncate">${state.libScope.name}</div>
+                    <div class="text-[11px] text-indigo-700/80 dark:text-indigo-300/80">${state.libScope.type==='album' ? 'All tracks in this release' : 'Tracks by this artist'}</div>
+                  </div>
+                </div>
+                <button onclick="state.libScope=null; state.libMode='tracks'; render()" class="shrink-0 px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-indigo-200 dark:border-indigo-800 text-xs font-semibold text-indigo-700 dark:text-indigo-300 shadow-sm">Browse all tracks</button>
+              </div>
+              ${state.libScope.type==='album' ? `
+                <div class="grid grid-cols-2 gap-2 mt-2.5">
+                  <button onclick="state.bulkScope='album'; state.bulkStagedNotice=false; state.modal='bulk-editor'; render()" class="px-3 py-2 rounded-xl bg-white dark:bg-slate-800 border border-indigo-200 dark:border-indigo-800 text-xs font-semibold text-indigo-700 dark:text-indigo-300 flex items-center justify-center gap-1.5">${icons.edit} Edit whole album</button>
+                  <button onclick="addAlbumToWorkspace('${state.libScope.name.replace(/'/g,"\\'")}')" class="px-3 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold flex items-center justify-center gap-1.5 shadow-sm">${icons.plus} Add album to WS</button>
+                </div>
+              ` : ''}
+            </div>
+          ` : ''}
+
+          <!-- Scrollable List Body -->
+          <div class="flex-1 overflow-y-auto px-4 py-3 space-y-2 pb-28">
+            ${state.libDemoState === 'empty' ? `
+              <div class="py-16 text-center space-y-3">
+                <div class="w-12 h-12 mx-auto rounded-2xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-400">${icons.disc}</div>
+                <h3 class="text-sm font-semibold">Your library is empty</h3>
+                <p class="text-xs text-slate-500 max-w-[240px] mx-auto">Configure a music root and run a scan in Activity to index your files.</p>
+                <button onclick="state.view='activity'; state.libDemoState='normal'; render()" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold">Go to Activity</button>
+              </div>
+            ` : state.libDemoState === 'no-results' ? `
+              <div class="py-16 text-center space-y-2">
+                <p class="text-sm font-semibold">No search results</p>
+                <p class="text-xs text-slate-500">Try clearing filters or searching a different title.</p>
+                <button onclick="state.libDemoState='normal'; state.libSearch=''; state.libFilter='all'; render()" class="mt-2 px-4 py-2 rounded-xl bg-slate-200 dark:bg-slate-800 text-xs font-semibold">Clear filters</button>
+              </div>
+            ` : state.libMode === 'albums' && !state.libScope ? renderAlbumsByArtist() : state.libMode === 'artists' && !state.libScope ? artists.map(a => `
+              <div data-row class="flex items-center gap-3 p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/60">
+                <div class="w-10 h-10 rounded-full bg-indigo-100 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-300 font-bold text-sm flex items-center justify-center shrink-0">${a.name[0]}</div>
+                <div class="flex-1 min-w-0">
+                  <div class="text-sm font-semibold truncate">${a.name}</div>
+                  <div class="text-xs text-slate-500 dark:text-slate-400">${a.count} indexed track${a.count===1?'':'s'}</div>
+                </div>
+                <button onclick="state.libScope={type:'artist', name:'${a.name.replace(/'/g,"\\'")}'}; state.libMode='tracks'; render()" class="px-3 py-2 rounded-xl bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-xs font-semibold shrink-0 touch-target">Open</button>
+              </div>
+            `).join('') : `<div class="-mx-4 divide-y divide-slate-200 dark:divide-slate-800">${tracks.map(t => trackRow(t, state.libSelected.has(t.id), 'toggleLibSelect')).join('')}</div>`}
+
+            <!-- Paging & Quick State Switcher -->
+            <div class="pt-3 flex items-center justify-between gap-2 text-xs">
+              <button onclick="state.libPage=1; render()" class="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 font-medium ${state.libPage===1?'opacity-50':''}">First page</button>
+              <span class="text-slate-500">Page ${state.libPage}</span>
+              <button onclick="state.libPage++; showToast('Loaded page '+state.libPage); render()" class="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 font-medium">Next page</button>
+            </div>
+            <details class="design-preview-only text-center"><summary class="py-3 text-xs text-slate-400">Prototype controls</summary><button onclick="state.demoBig=!state.demoBig; render()" class="mb-2 px-3 py-2 text-xs rounded-lg bg-slate-100 dark:bg-slate-800">Toggle 520 sample albums</button><div class="pt-2 flex flex-wrap gap-1.5 justify-center border-t border-dashed border-slate-200 dark:border-slate-800">
+              <span class="text-[10px] text-slate-400 w-full text-center uppercase tracking-wider">Preview Library States</span>
+              ${[['normal','Normal'],['empty','Empty'],['no-results','No results'],['error','Read error']].map(([k,l])=>`
+                <button onclick="state.libDemoState='${k}'; render()" class="px-2.5 py-1 rounded-lg text-[11px] bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">${l}</button>
+              `).join('')}
+            </div></details>
+          </div>
+
+          <!-- Sticky Track Selection Bar -->
+          ${selCount > 0 ? `
+            <div class="absolute bottom-3 left-3 right-3 p-3 rounded-2xl bg-slate-900 dark:bg-indigo-950 text-white shadow-xl border border-slate-700/80 dark:border-indigo-700/60 flex items-center justify-between gap-2 animate-slide-up z-10">
+              <div class="min-w-0">
+                <div class="text-xs font-bold">${selCount} selected (this page)</div>
+                <div class="text-[10px] text-slate-300 truncate">Dest: ${wsName}</div>
+              </div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button onclick="selectLibPage()" class="px-2.5 py-2 rounded-xl bg-slate-800 dark:bg-indigo-900 text-xs font-semibold">Select page</button>
+                <button onclick="addSelectedToWorkspace()" class="px-3 py-2 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-semibold">Add to workspace</button>
+              </div>
+            </div>
+          ` : ''}
+        </div>
+      `;
+    }
+
+    // -------------------------------------------------------------------------
+    // WORKSPACE VIEW
+    // -------------------------------------------------------------------------
+    function renderWorkspace() {
+      const ws = activeWorkspace();
+      const wsTracks = state.tracks.filter(t => ws.trackIds.includes(t.id));
+      const matched = wsTracks.filter(t => t.matched);
+      const unmatched = wsTracks.filter(t => !t.matched);
+      const selCount = wsTracks.filter(t => state.wsSelected.has(t.id)).length;
+
+      const renderGroup = (title, items, badgeCls) => items.length === 0 ? '' : `
+        <div class="space-y-2">
+          <div class="flex items-center justify-between px-1">
+            <h4 class="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">${title}</h4>
+            <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold ${badgeCls}">${items.length}</span>
+          </div>
+          <div class="-mx-4 divide-y divide-slate-200 dark:divide-slate-800">${items.map(t => trackRow(t, state.wsSelected.has(t.id), 'toggleWsSelect', t.cluster)).join('')}</div>
+        </div>
+      `;
+
+      return `
+        <div class="flex-1 flex flex-col min-h-0 relative">
+          <!-- Workspace Header Controls -->
+          <div class="px-4 py-3 bg-white dark:bg-slate-900 border-b border-slate-200/80 dark:border-slate-800 space-y-2.5 shrink-0">
+            <div class="flex items-center gap-2">
+              <select onchange="state.activeWsId=this.value; render()" aria-label="Workspace picker" class="flex-1 px-3 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm font-semibold border border-transparent focus:border-indigo-500">
+                ${state.workspaces.map(w => `<option value="${w.id}" ${w.id===state.activeWsId?'selected':''}>${w.name} (${w.trackIds.length})</option>`).join('')}
+              </select>
+              <button onclick="state.modal='new-workspace'; render()" class="p-2.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 touch-target flex items-center justify-center" title="New workspace">${icons.plus}</button>
+              <button onclick="state.modal='ws-menu'; render()" class="p-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 touch-target flex items-center justify-center" title="Import & Export">${icons.moreVertical}</button>
+            </div>
+            <div class="grid grid-cols-3 p-1 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold">
+              ${[['all','All'],['matched','Matched'],['unmatched','Unmatched']].map(([k,l])=>`
+                <button onclick="state.wsFilter='${k}'; render()" class="py-1.5 rounded-lg transition ${state.wsFilter===k ? 'bg-white dark:bg-slate-700 shadow-sm text-slate-900 dark:text-white' : 'text-slate-500'}">${l}</button>
+              `).join('')}
+            </div>
+          </div>
+
+          <!-- Track List -->
+          <div class="flex-1 overflow-y-auto px-4 py-3 space-y-4 ${selCount>0 ? 'pb-44' : 'pb-6'}">
+            ${wsTracks.length === 0 ? `
+              <div class="py-14 text-center space-y-2">
+                <p class="text-sm font-semibold">This workspace is empty</p>
+                <p class="text-xs text-slate-500">Add tracks from Library to stage tags, match, or run scripts.</p>
+                <button onclick="state.view='library'; render()" class="mt-2 px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold">Browse Library</button>
+              </div>
+            ` : `
+              ${(state.wsFilter==='all' || state.wsFilter==='matched') ? renderGroup('Matched', matched, 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300') : ''}
+              ${(state.wsFilter==='all' || state.wsFilter==='unmatched') ? renderGroup('Unmatched', unmatched, 'bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-300') : ''}
+              <div class="flex items-center justify-between pt-2 text-xs">
+                <button onclick="state.wsPage=1; render()" class="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700">First page</button>
+                <span class="text-slate-500">${selCount} selected on page ${state.wsPage}</span>
+                <button onclick="state.wsPage++; showToast('Next workspace page'); render()" class="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700">Next page</button>
+              </div>
+            `}
+          </div>
+
+          <!-- Sticky Bottom Action Drawer -->
+          ${selCount > 0 ? `
+            <div class="absolute bottom-2 left-2.5 right-2.5 p-3 rounded-2xl bg-slate-900 dark:bg-slate-800 text-white shadow-2xl border border-slate-700/80 space-y-2.5 animate-slide-up z-10">
+              <div class="grid grid-cols-2 gap-2">
+                <button onclick="state.reviewMode='commit'; state.reviewTrackIds=Array.from(state.wsSelected); state.modal='review'; render()" class="py-2.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-bold flex items-center justify-center gap-1.5">${icons.pSave} Review (${selCount})</button>
+                <button onclick="state.bulkScope='workspace'; state.bulkStagedNotice=false; state.modal='bulk-editor'; render()" class="py-2.5 rounded-xl bg-slate-700 hover:bg-slate-600 text-white text-xs font-semibold flex items-center justify-center gap-1.5">${icons.edit} Bulk edit</button>
+              </div>
+              <details><summary class="py-2.5 text-center text-xs font-semibold rounded-xl border border-slate-700">More actions</summary><div class="grid grid-cols-2 gap-2 mt-2">
+                <button onclick="state.view='search'; state.mbMappingOpen=true; render()" class="justify-center px-3 py-2 rounded-xl bg-slate-800 dark:bg-slate-700 text-[11px] font-medium border border-slate-700">${icons.pLookup} Lookup album</button>
+                <button onclick="showToast('AcoustID fingerprint queued for '+${selCount}+' tracks')" class="justify-center px-3 py-2 rounded-xl bg-slate-800 dark:bg-slate-700 text-[11px] font-medium border border-slate-700">${icons.pScan} Identify (AcoustID)</button>
+                <button onclick="state.modal='scripts'; render()" class="justify-center px-3 py-2 rounded-xl bg-slate-800 dark:bg-slate-700 text-[11px] font-medium border border-slate-700 flex items-center gap-1">${icons.code} Scripts</button>
+                <button onclick="clusterSelected()" class="justify-center px-3 py-2 rounded-xl bg-slate-800 dark:bg-slate-700 text-[11px] font-medium border border-slate-700">${icons.pCluster} Cluster</button>
+                <button onclick="state.modal='move-cluster'; render()" class="justify-center px-3 py-2 rounded-xl bg-slate-800 dark:bg-slate-700 text-[11px] font-medium border border-slate-700">Move to cluster</button>
+                <button onclick="unclusterSelected()" class="justify-center px-3 py-2 rounded-xl bg-slate-800 dark:bg-slate-700 text-[11px] font-medium border border-slate-700">Uncluster</button>
+                <button onclick="removeSelectedFromWs()" class="justify-center px-3 py-2 rounded-xl bg-rose-900/60 text-rose-200 text-[11px] font-medium border border-rose-700/60">${icons.pRemove} Remove from workspace</button>
+              </div></details>
+              <p class="text-[10px] text-slate-400 text-center">Removing tracks here leaves media files safely on disk.</p>
+            </div>
+          ` : ''}
+        </div>
+      `;
+    }
+
+    // -------------------------------------------------------------------------
+    // SEARCH & MATCH VIEW (MusicBrainz)
+    // -------------------------------------------------------------------------
+    function renderSearch() {
+      return `
+        <div class="flex-1 overflow-y-auto px-4 py-3 space-y-3 pb-6">
+          <div class="space-y-2">
+            <div class="grid grid-cols-3 p-1 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold">
+              ${['releases','recordings','artists'].map(e => `
+                <button onclick="state.mbEntity='${e}'; render()" class="py-1.5 rounded-lg capitalize ${state.mbEntity===e?'bg-white dark:bg-slate-700 shadow-sm':''}">${e}</button>
+              `).join('')}
+            </div>
+            <form onsubmit="event.preventDefault(); state.mbState='results'; render();" class="flex gap-2">
+              <input type="text" value="${state.mbQuery}" oninput="state.mbQuery=this.value" placeholder="Query or direct MBID…" class="flex-1 px-3 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm" />
+              <button type="submit" class="px-4 py-2.5 rounded-xl bg-indigo-600 text-white text-xs font-semibold shrink-0">Search</button>
+            </form>
+            <div class="flex items-center justify-between text-[11px]">
+              <button onclick="state.mbMappingOpen=!state.mbMappingOpen; render()" class="font-semibold text-indigo-600 dark:text-indigo-400">${state.mbMappingOpen ? '← Back to results' : 'Open track mapping view →'}</button>
+              <button onclick="state.mbPreviewCovers=!state.mbPreviewCovers; render()" class="text-slate-500 flex items-center gap-1">${icons.image} ${state.mbPreviewCovers?'Hide':'Preview'} covers</button>
+            </div>
+          </div>
+
+          ${state.mbMappingOpen ? `
+            <!-- Mapping View -->
+            <div class="space-y-3 animate-fade-in">
+              <div class="p-3 rounded-2xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-900">
+                <div class="text-xs font-bold text-indigo-900 dark:text-indigo-200">Mapping to: 結束バンド (2022 · JP · Aniplex)</div>
+                <div class="text-[11px] text-indigo-700/80 dark:text-indigo-300/80 mt-0.5">14 tracks · Similarity matched by duration & title</div>
+              </div>
+              ${['t2','t3'].map((id, i) => {
+                const t = state.tracks.find(x => x.id === id);
+                return `
+                  <div class="p-3 rounded-2xl bg-white dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2">
+                    <div class="flex items-start justify-between gap-2">
+                      <div class="min-w-0">
+                        <div class="text-xs font-semibold truncate">Local: ${t.title}</div>
+                        <div class="text-[10px] font-mono text-slate-400 truncate">${t.path}</div>
+                      </div>
+                      <span class="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold ${i===0?'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300':'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'}">${i===0?'98% Match':'Ambiguous · 71%'}</span>
+                    </div>
+                    <select class="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-900 text-xs font-medium border border-slate-200 dark:border-slate-700">
+                      <option ${i===0?'selected':''}>Disc 1 · Track 01 — 青春コンプレックス (3:23)</option>
+                      <option ${i===1?'selected':''}>Disc 1 · Track 05 — ギターと孤独と蒼い惑星 (3:48)</option>
+                      <option>Unchosen (do not match)</option>
+                    </select>
+                    <div class="flex gap-2">
+                      <button onclick="state.modal='conflict-match'; render()" class="flex-1 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold">Stage metadata match</button>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          ` : `
+            <!-- Results List -->
+            <div class="space-y-2.5">
+              ${[
+                { title: '結束バンド', artist: '結束バンド', meta: '2022-12-28 · JP · 14 tracks · Aniplex · SVWC-70613', mbid: 'e7d3f1a2-4c9b', color: ['#f59e0b','#d97706'] },
+                { title: 'In Rainbows', artist: 'Radiohead', meta: '2007-10-10 · GB · 10 tracks · Self-released · XENDISC001', mbid: 'a91c82b0-112d', color: ['#2563eb','#7c3aed'] },
+              ].map(r => `
+                <div class="p-3 rounded-2xl bg-white dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2.5">
+                  <div class="flex gap-3">
+                    ${state.mbPreviewCovers ? makeCover(r.title[0], r.color[0], r.color[1], 'w-14 h-14') : ''}
+                    <div class="flex-1 min-w-0">
+                      <div class="text-sm font-bold leading-tight">${r.title}</div>
+                      <div class="text-xs text-slate-600 dark:text-slate-300">${r.artist}</div>
+                      <div class="text-[11px] text-slate-400 mt-1">${r.meta}</div>
+                    </div>
+                  </div>
+                  <div class="flex items-center gap-2">
+                    <button onclick="state.mbMappingOpen=true; render()" class="flex-1 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold">Inspect & Map</button>
+                    <button onclick="showToast('Opening MusicBrainz MBID: ${r.mbid}')" class="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium flex items-center gap-1">MB ${icons.externalLink}</button>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+            <!-- Provider State Tester -->
+            <div class="design-preview-only pt-3 flex flex-wrap gap-1.5 justify-center border-t border-dashed border-slate-200 dark:border-slate-800">
+              <span class="text-[10px] text-slate-400 w-full text-center uppercase tracking-wider">Preview Provider States</span>
+              ${[['loading','Loading'],['empty','Empty'],['unconfigured','Unconfigured'],['error','Service error']].map(([k,l])=>`
+                <button onclick="showToast('MusicBrainz state preview: ${l}')" class="px-2.5 py-1 rounded-lg text-[11px] bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">${l}</button>
+              `).join('')}
+            </div>
+          `}
+        </div>
+      `;
+    }
+
+    // -------------------------------------------------------------------------
+    // ACTIVITY VIEW
+    // -------------------------------------------------------------------------
+    function renderActivity() {
+      return `
+        <div class="flex-1 overflow-y-auto px-4 py-3 space-y-4 pb-6">
+          <!-- Configured Music Roots -->
+          <section class="space-y-2">
+            <h3 class="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Configured Music Roots</h3>
+            ${state.roots.map(r => `
+              <div class="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2.5">
+                <div class="flex items-start justify-between gap-2">
+                  <div class="min-w-0">
+                    <div class="text-sm font-semibold truncate">${r.label}</div>
+                    <div class="text-[11px] text-slate-500">${r.state} · Last scan: ${r.lastScan}</div>
+                  </div>
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold ${r.avail==='Available'?'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300':'bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300'}">${r.avail}</span>
+                </div>
+                <div class="grid grid-cols-3 gap-1.5">
+                  <button onclick="triggerScan('${r.id}','Scan')" class="py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold">Scan</button>
+                  <button onclick="triggerScan('${r.id}','Force refresh')" class="py-2 rounded-xl bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-xs font-medium">Force refresh</button>
+                  <button onclick="togglePauseRoot('${r.id}')" class="py-2 rounded-xl bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-xs font-medium flex items-center justify-center gap-1">${r.paused ? icons.play+' Resume' : icons.pause+' Pause'}</button>
+                </div>
+              </div>
+            `).join('')}
+          </section>
+
+          <!-- Access & Backup -->
+          <section class="p-3 rounded-2xl bg-white dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-bold uppercase tracking-wider text-slate-500">Access & Backup</span>
+              <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 dark:bg-slate-700">${state.accessMode==='lan-open'?'LAN (Password-free)':'Password-protected'}</span>
+            </div>
+            ${state.accessMode === 'password-protected' ? `
+              <button onclick="showToast('Database backup download started (picarr.db.gz)')" class="w-full py-2.5 rounded-xl bg-slate-900 dark:bg-indigo-600 text-white text-xs font-semibold flex items-center justify-center gap-1.5">${icons.download} Download database backup</button>
+            ` : `
+              <div class="p-2.5 rounded-xl bg-slate-100 dark:bg-slate-900 font-mono text-[11px] text-slate-600 dark:text-slate-300">Host backup route: <span class="text-indigo-600 dark:text-indigo-400">GET /admin/backup</span></div>
+            `}
+          </section>
+
+          <!-- Operation History -->
+          <section class="space-y-2">
+            <h3 class="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Operation History</h3>
+            ${state.jobs.map(j => {
+              const badge = {
+                running: 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300',
+                completed: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300',
+                partial: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300',
+                interrupted: 'bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300',
+              }[j.state];
+              return `
+                <div class="p-3 rounded-2xl bg-white dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2">
+                  <div class="flex items-start justify-between gap-2">
+                    <div>
+                      <div class="text-sm font-semibold">${j.type}</div>
+                      <div class="text-[11px] text-slate-500">${j.progress} · ${j.time}</div>
+                    </div>
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${badge}">${j.state}</span>
+                  </div>
+                  <div class="flex items-center gap-2 pt-1">
+                    <button onclick="state.activeJobId='${j.id}'; state.modal='job-details'; render()" class="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-700 text-xs font-semibold">Details</button>
+                    ${j.state==='running' ? `<button onclick="cancelJob('${j.id}')" class="px-3 py-1.5 rounded-xl bg-rose-50 dark:bg-rose-900/30 text-rose-600 dark:text-rose-300 text-xs font-semibold">Cancel</button>` : ''}
+                    ${(j.state==='partial' || j.state==='interrupted') ? `<button onclick="showToast('Retrying eligible files…')" class="px-3 py-1.5 rounded-xl bg-indigo-50 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-300 text-xs font-semibold">Retry</button>` : ''}
+                    ${j.canRollback ? `<button onclick="state.reviewMode='rollback'; state.reviewTrackIds=['t1','t4']; state.modal='review'; render()" class="ml-auto px-3 py-1.5 rounded-xl bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300 text-xs font-semibold flex items-center gap-1">${icons.undo} Rollback</button>` : ''}
+                  </div>
+                </div>
+              `;
+            }).join('')}
+            <div class="flex items-center justify-between pt-1 text-xs">
+              <button onclick="state.jobPage=Math.max(1,state.jobPage-1); render()" class="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700">Newer operations</button>
+              <span class="text-slate-500">Page ${state.jobPage}</span>
+              <button onclick="state.jobPage++; render()" class="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700">Older operations</button>
+            </div>
+          </section>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // MODALS / FULL-SCREEN SHEETS
+    // =========================================================================
+    function renderModal() {
+      if (!state.modal) return '';
+
+      // Wrap helper
+      const sheetWrap = (title, body, footer = '', onClose = "state.modal=null; render()") => `
+        <div class="absolute inset-0 bg-slate-950/60 backdrop-blur-[2px] z-40 flex flex-col justify-end sm:justify-center">
+          <div class="w-full h-full sm:h-[94%] bg-white dark:bg-slate-900 sm:rounded-t-[1.75rem] flex flex-col overflow-hidden animate-slide-up shadow-2xl">
+            <div class="shrink-0 flex items-center justify-between px-4 py-3 border-b border-slate-200 dark:border-slate-800">
+              <button onclick="${onClose}" class="p-2 -ml-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 touch-target flex items-center justify-center" aria-label="Back">${icons.arrowLeft}</button>
+              <h2 class="text-sm font-bold truncate px-2">${title}</h2>
+              <div class="w-9"></div>
+            </div>
+            <div class="flex-1 overflow-y-auto px-4 py-4 space-y-4">${body}</div>
+            ${footer ? `<div class="shrink-0 p-3 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">${footer}</div>` : ''}
+          </div>
+        </div>
+      `;
+
+      // Compact bottom dialog helper
+      const dialogWrap = (title, body) => `
+        <div class="absolute inset-0 bg-slate-950/60 backdrop-blur-[2px] z-40 flex items-end" onclick="if(event.target===this){state.modal=null;render();}">
+          <div class="w-full bg-white dark:bg-slate-900 rounded-t-[1.75rem] p-4 space-y-4 animate-slide-up shadow-2xl max-h-[85%] overflow-y-auto">
+            <div class="flex items-center justify-between">
+              <h3 class="text-base font-bold">${title}</h3>
+              <button onclick="state.modal=null; render()" class="p-2 rounded-xl bg-slate-100 dark:bg-slate-800">${icons.x}</button>
+            </div>
+            ${body}
+          </div>
+        </div>
+      `;
+
+      // --- SETTINGS / STATUS SHEET ---
+      if (state.modal === 'settings') {
+        return dialogWrap('Status & Settings', `
+          <div class="space-y-4 text-sm">
+            <div>
+              <div class="text-xs font-bold uppercase text-slate-500 mb-2">Theme</div>
+              <div class="grid grid-cols-3 gap-2">
+                ${['system','light','dark'].map(t => `
+                  <button onclick="setTheme('${t}')" class="py-2.5 rounded-xl capitalize font-semibold border ${state.theme===t?'bg-indigo-600 text-white border-indigo-600':'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700'}">${t}</button>
+                `).join('')}
+              </div>
+            </div>
+            <div class="design-preview-only">
+              <div class="text-xs font-bold uppercase text-slate-500 mb-2">Connection Status (Simulate)</div>
+              <div class="grid grid-cols-2 gap-2 text-xs">
+                ${[['connected','Connected'],['connecting','Connecting'],['offline','Offline browser'],['unreachable','Unreachable service']].map(([k,l])=>`
+                  <button onclick="state.connection='${k}'; render()" class="py-2.5 px-2 rounded-xl font-medium border ${state.connection===k?'border-indigo-500 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300':'border-slate-200 dark:border-slate-700'}">${l}</button>
+                `).join('')}
+              </div>
+            </div>
+            <div>
+              <div class="text-xs font-bold uppercase text-slate-500 mb-2">Access Mode & Diagnostics</div>
+              <div class="flex gap-2">
+                <button onclick="state.accessMode=state.accessMode==='lan-open'?'password-protected':'lan-open'; render()" class="flex-1 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold">Toggle: ${state.accessMode==='lan-open'?'LAN Open':'Protected'}</button>
+                <button onclick="state.modal='signin'; render()" class="flex-1 py-2.5 rounded-xl bg-slate-900 dark:bg-slate-700 text-white text-xs font-semibold">Sign-in prompt</button>
+              </div>
+              <div class="design-preview-only flex gap-2 mt-2">
+                <button onclick="state.simulateLoading=true; state.modal=null; render(); setTimeout(()=>{state.simulateLoading=false;render();},1800)" class="flex-1 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-medium">Test Loading</button>
+                <button onclick="state.simulateError=true; state.modal=null; render()" class="flex-1 py-2 rounded-xl bg-rose-50 dark:bg-rose-900/30 text-rose-600 dark:text-rose-300 text-xs font-medium">Test Inline Error</button>
+              </div>
+            </div>
+          </div>
+        `);
+      }
+
+      // --- SIGN-IN PROMPT ---
+      if (state.modal === 'signin') {
+        return dialogWrap('Sign in to Picarr', `
+          <form onsubmit="event.preventDefault(); state.signedIn=true; state.modal=null; showToast('Signed in successfully'); render();" class="space-y-3">
+            <p class="text-xs text-slate-500">This deployment requires a password to inspect and edit your music library.</p>
+            <input type="password" placeholder="Deployment password" class="w-full px-3.5 py-3 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm" required />
+            <button type="submit" class="w-full py-3 rounded-xl bg-indigo-600 text-white text-sm font-semibold">Unlock Picarr</button>
+          </form>
+        `);
+      }
+
+      // --- WORKSPACE MENU ---
+      if (state.modal === 'ws-menu') {
+        return dialogWrap('Workspace Actions', `
+          <div class="space-y-2">
+            <button onclick="state.modal='json-interchange'; render()" class="w-full p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800 flex items-center justify-between text-sm font-semibold"><span>JSON Import / Export</span>${icons.chevronRight}</button>
+            <button onclick="state.modal='picard-interchange'; render()" class="w-full p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800 flex items-center justify-between text-sm font-semibold"><span>Picard Session (.mbps.gz / YAML)</span>${icons.chevronRight}</button>
+            <button onclick="state.modal='scripts'; render()" class="w-full p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800 flex items-center justify-between text-sm font-semibold"><span>Scripts & Function Reference</span>${icons.chevronRight}</button>
+          </div>
+        `);
+      }
+
+      // --- NEW WORKSPACE ---
+      if (state.modal === 'new-workspace') {
+        return dialogWrap('New Workspace', `
+          <form onsubmit="event.preventDefault(); const v=document.getElementById('new-ws-name').value.trim(); if(v){ state.workspaces.push({id:'ws'+Date.now(), name:v, trackIds:[]}); state.activeWsId=state.workspaces[state.workspaces.length-1].id; state.modal=null; showToast('Created workspace: '+v); render(); }" class="space-y-3">
+            <input id="new-ws-name" type="text" placeholder="e.g. Vinyl Rips 2026" class="w-full px-3.5 py-3 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm" required />
+            <button type="submit" class="w-full py-3 rounded-xl bg-indigo-600 text-white text-sm font-semibold">Create workspace</button>
+          </form>
+        `);
+      }
+
+      // --- MOVE TO CLUSTER ---
+      if (state.modal === 'move-cluster') {
+        return dialogWrap('Move to Cluster', `
+          <form onsubmit="event.preventDefault(); const c=document.getElementById('cluster-name').value.trim(); if(c){ state.tracks.forEach(t=>{if(state.wsSelected.has(t.id)) t.cluster=c;}); state.modal=null; showToast('Moved selected tracks to '+c); render(); }" class="space-y-3">
+            <input id="cluster-name" type="text" placeholder="Cluster name" class="w-full px-3.5 py-3 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm" required />
+            <button type="submit" class="w-full py-3 rounded-xl bg-indigo-600 text-white text-sm font-semibold">Move selected</button>
+          </form>
+        `);
+      }
+
+      // --- JSON INTERCHANGE ---
+      if (state.modal === 'json-interchange') {
+        return sheetWrap('JSON Import / Export', `
+          <div class="space-y-4">
+            <div class="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2">
+              <h3 class="text-sm font-bold">Export active workspace</h3>
+              <p class="text-xs text-slate-500">Download "${activeWorkspace().name}" metadata & selection as JSON.</p>
+              <button onclick="showToast('Exported ${activeWorkspace().name}.json')" class="w-full py-2.5 rounded-xl bg-indigo-600 text-white text-xs font-semibold flex items-center justify-center gap-1.5">${icons.download} Export JSON</button>
+            </div>
+            <div class="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-3">
+              <h3 class="text-sm font-bold">Import workspace JSON</h3>
+              <input type="file" accept=".json" class="w-full text-xs" />
+              <button onclick="state.jsonFeedback='Imported 4 tracks into workspace (1 duplicate skipped).'; render()" class="w-full py-2.5 rounded-xl bg-slate-900 dark:bg-slate-700 text-white text-xs font-semibold">Import workspace</button>
+              ${state.jsonFeedback ? `<div class="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 text-xs">${state.jsonFeedback}</div>` : ''}
+            </div>
+          </div>
+        `);
+      }
+
+      // --- PICARD SESSION INTERCHANGE ---
+      if (state.modal === 'picard-interchange') {
+        return sheetWrap('Picard Session (.mbps.gz / YAML)', `
+          <div class="space-y-3 text-sm">
+            <label class="block space-y-1">
+              <span class="text-xs font-semibold text-slate-500">Indexed root selector</span>
+              <select class="w-full px-3 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm">
+                <option>Primary NAS (/music)</option>
+                <option>USB Archive (/mnt/archive)</option>
+              </select>
+            </label>
+            <label class="block space-y-1">
+              <span class="text-xs font-semibold text-slate-500">Desktop path prefix</span>
+              <input type="text" value="Z:\\Music\\" class="w-full px-3 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 font-mono text-xs" />
+            </label>
+            <label class="block space-y-1">
+              <span class="text-xs font-semibold text-slate-500">Imported workspace name</span>
+              <input type="text" value="Picard Session Import" class="w-full px-3 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm" />
+            </label>
+            <label class="block space-y-1">
+              <span class="text-xs font-semibold text-slate-500">Session file (.mbps.gz or YAML)</span>
+              <input type="file" accept=".gz,.yaml,.yml" class="w-full text-xs" />
+            </label>
+            <div class="grid grid-cols-2 gap-2 pt-2">
+              <button onclick="state.picardFeedback={imported:12,missing:2,conflicts:1}; render()" class="py-2.5 rounded-xl bg-indigo-600 text-white text-xs font-semibold">Import Picard session</button>
+              <button onclick="showToast('Exported native Picard session (.mbps.gz)')" class="py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold">Export Picard session</button>
+            </div>
+            ${state.picardFeedback ? `
+              <div class="p-3 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs space-y-1">
+                <div class="font-bold">Import Report</div>
+                <div>• Imported tracks: <strong>${state.picardFeedback.imported}</strong></div>
+                <div>• Missing indexed files: <strong>${state.picardFeedback.missing}</strong></div>
+                <div>• Preserved draft conflicts: <strong>${state.picardFeedback.conflicts}</strong></div>
+              </div>
+            ` : ''}
+          </div>
+        `);
+      }
+
+      // --- SINGLE-TRACK EDITOR ---
+      if (state.modal === 'track-editor') {
+        const t = state.tracks.find(x => x.id === state.editingTrackId) || state.tracks[0];
+        return sheetWrap(t.title, `
+          <div class="space-y-4">
+            <!-- Status & Path -->
+            <div class="flex items-start justify-between gap-2">
+              <div class="text-[11px] font-mono text-slate-500 break-all">${t.path}</div>
+              <div class="shrink-0">${statusBadge(t.status, t.hasConflict)}</div>
+            </div>
+
+            ${t.status==='readonly' ? `<div class="p-3 rounded-2xl bg-slate-100 dark:bg-slate-800 text-xs flex gap-2 items-start">${icons.lock}<div><strong>Read-only format:</strong> WAV metadata writes are limited. Convert to FLAC for full tagging.</div></div>` : ''}
+
+            ${t.hasConflict && state.editorShowConflict ? `
+              <div class="p-3 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 space-y-2">
+                <div class="text-xs font-bold text-amber-800 dark:text-amber-300 flex items-center gap-1.5">${icons.alertTriangle} External-change conflict</div>
+                <div class="grid grid-cols-2 gap-2 text-[11px]">
+                  <div class="p-2 rounded-xl bg-white/80 dark:bg-slate-900/60"><div class="text-slate-400">Scanned</div><div class="font-semibold">J-Pop</div></div>
+                  <div class="p-2 rounded-xl bg-white/80 dark:bg-slate-900/60"><div class="text-amber-600">Draft</div><div class="font-semibold">J-Pop / Rock</div></div>
+                </div>
+                <div class="flex gap-2">
+                  <button onclick="state.editorShowConflict=false; showToast('Kept draft against current tags. Review required.'); render()" class="flex-1 py-2 rounded-xl bg-amber-600 text-white text-[11px] font-semibold">Keep draft</button>
+                  <button onclick="state.editorShowConflict=false; t.draftChanges=null; render()" class="flex-1 py-2 rounded-xl bg-white dark:bg-slate-800 text-[11px] font-semibold">Discard draft</button>
+                </div>
+              </div>
+            ` : ''}
+
+            <!-- Artwork Controls -->
+            <div class="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 space-y-3">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-bold">Artwork</span>
+                <div class="flex gap-1 text-[10px]">
+                  ${['current','proposed','removed'].map(tab => `
+                    <button onclick="state.editorArtTab='${tab}'; render()" class="px-2 py-1 rounded-lg capitalize font-semibold ${state.editorArtTab===tab?'bg-indigo-600 text-white':'bg-slate-200 dark:bg-slate-700'}">${tab}</button>
+                  `).join('')}
+                </div>
+              </div>
+              <div class="flex items-center gap-3">
+                ${state.editorArtTab==='removed' ? makeCover(null, '', '', 'w-16 h-16') : t.cover ? makeCover(t.cover[0], t.cover[1], t.cover[2], 'w-16 h-16') : makeCover(null, '', '', 'w-16 h-16')}
+                <div class="flex-1 space-y-1.5">
+                  <label class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-xs font-semibold cursor-pointer">
+                    ${icons.upload} Pick JPEG/PNG
+                    <input type="file" accept="image/jpeg,image/png" class="hidden" onchange="showToast('Staged uploaded front cover'); state.editorArtTab='proposed'; render()" />
+                  </label>
+                  <button onclick="state.editorArtTab='removed'; showToast('Staged front cover removal'); render()" class="block text-[11px] font-semibold text-rose-600 dark:text-rose-400">Stage front cover removal</button>
+                </div>
+              </div>
+              <!-- Find Release Covers -->
+              <div class="flex gap-2">
+                <input type="text" value="${state.editorMbidInput}" oninput="state.editorMbidInput=this.value" placeholder="MusicBrainz Release ID" class="flex-1 px-2.5 py-2 rounded-xl bg-white dark:bg-slate-900 font-mono text-[10px] border border-slate-200 dark:border-slate-700" />
+                <button onclick="state.editorCoverSearchState='results'; render()" class="px-3 py-2 rounded-xl bg-indigo-600 text-white text-[11px] font-semibold shrink-0">Find covers</button>
+              </div>
+              ${state.editorCoverSearchState==='results' ? `
+                <div class="flex gap-2 items-center p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+                  ${makeCover('MB','#4f46e5','#9333ea','w-10 h-10')}
+                  <div class="flex-1 text-[11px]"><div class="font-semibold">Approved Front Cover</div><div class="text-slate-400">1500x1500 JPEG</div></div>
+                  <button onclick="state.editorArtTab='proposed'; showToast('Staged candidate cover'); render()" class="px-2.5 py-1.5 rounded-lg bg-indigo-600 text-white text-[10px] font-semibold">Stage</button>
+                </div>
+              ` : ''}
+              <button onclick="state.editorInvOpen=!state.editorInvOpen; render()" class="w-full flex items-center justify-between text-[11px] font-semibold text-slate-600 dark:text-slate-300 pt-1 border-t border-slate-200/70 dark:border-slate-700">
+                <span>Embedded artwork inventory (${t.embeddedArt.length})</span>
+                ${icons.chevronDown}
+              </button>
+              ${state.editorInvOpen ? `<div class="text-[11px] text-slate-500 space-y-1">${t.embeddedArt.length ? t.embeddedArt.map(a=>`<div>• ${a.type} · ${a.mime} (${a.desc})</div>`).join('') : '<div>No embedded images found.</div>'}</div>` : ''}
+            </div>
+
+            <!-- Tag Cards -->
+            <div class="space-y-2.5">
+              ${[
+                ['Title', t.title, false],
+                ['Artist', t.artist, false],
+                ['Album', t.album, false],
+                ['Album Artist', t.albumArtist || '', t.albumArtist==='' ? 'unset' : false],
+                ['Genre (multi-value)', t.customTags?.GENRE || '', 'proposed'],
+              ].map(([label, val, tagState]) => `
+                <div class="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border ${tagState==='proposed'?'border-l-4 border-l-amber-500 border-amber-200 dark:border-amber-800':'border-slate-200 dark:border-slate-700'} space-y-1">
+                  <div class="flex items-center justify-between">
+                    <span class="text-[11px] font-bold uppercase text-slate-500">${label}</span>
+                    ${tagState==='proposed' ? `<span class="text-[10px] font-semibold text-amber-600">Proposed</span>` : tagState==='unset' ? `<span class="text-[10px] text-slate-400">Unset</span>` : ''}
+                  </div>
+                  <textarea rows="1" class="w-full bg-white dark:bg-slate-900 rounded-lg px-2.5 py-2 text-sm border border-slate-200 dark:border-slate-700">${val}</textarea>
+                </div>
+              `).join('')}
+              <div class="flex gap-2">
+                <input type="text" placeholder="Custom tag name (e.g. MOOD)" class="flex-1 px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs" />
+                <button onclick="showToast('Added custom tag field')" class="px-3 py-2 rounded-xl bg-slate-200 dark:bg-slate-700 text-xs font-semibold">Add tag</button>
+              </div>
+            </div>
+          </div>
+        `, `
+          <div class="grid grid-cols-3 gap-2">
+            <button onclick="showToast('Draft discarded'); state.modal=null; render()" class="py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold">Discard</button>
+            <button onclick="t.status='draft'; showToast('Draft staged for '+t.title); state.modal=null; render()" class="py-2.5 rounded-xl bg-amber-500 text-white text-xs font-semibold">Stage draft</button>
+            <button onclick="state.reviewMode='commit'; state.reviewTrackIds=[t.id]; state.modal='review'; render()" class="py-2.5 rounded-xl bg-indigo-600 text-white text-xs font-semibold">Review</button>
+          </div>
+        `);
+      }
+
+      // --- BULK & WHOLE-ALBUM EDITOR ---
+      if (state.modal === 'bulk-editor') {
+        const count = state.bulkScope==='album' ? 3 : state.wsSelected.size;
+        return sheetWrap('Bulk & Album Editor', `
+          <div class="space-y-4">
+            <div class="p-3 rounded-2xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-900 text-xs">
+              <div class="font-bold text-indigo-900 dark:text-indigo-200">${state.bulkScope==='album' ? 'Every indexed track in album' : 'Selected workspace tracks'}</div>
+              <div class="text-indigo-700/80 dark:text-indigo-300/80">Targeting <strong>${count} tracks</strong></div>
+            </div>
+            <div class="flex gap-2">
+              <input type="text" value="${state.bulkTagInput}" oninput="state.bulkTagInput=this.value" placeholder="Tag name" class="flex-1 px-3 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm font-mono" />
+              <button onclick="state.bulkInspected=true; render()" class="px-4 py-2.5 rounded-xl bg-slate-900 dark:bg-slate-700 text-white text-xs font-semibold">Inspect tag</button>
+            </div>
+            <div class="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 space-y-2 text-xs">
+              <div class="font-bold">Current values grouped by count</div>
+              <div class="flex flex-wrap gap-1.5">
+                <span class="px-2.5 py-1 rounded-full bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600">J-Rock (2)</span>
+                <span class="px-2.5 py-1 rounded-full bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600">Unset (1)</span>
+                <span class="px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 font-semibold">Mixed values</span>
+              </div>
+            </div>
+            <div class="space-y-1.5">
+              <label class="text-xs font-bold">Multi-value replacement (one per line)</label>
+              <textarea rows="3" class="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm">${state.bulkReplaceText}</textarea>
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <button onclick="state.bulkStagedNotice=true; showToast('Staged replacement across ${count} tracks'); render()" class="py-2.5 rounded-xl bg-amber-500 text-white text-xs font-semibold">Stage replacement</button>
+              <button onclick="state.bulkStagedNotice=true; showToast('Staged removal across ${count} tracks'); render()" class="py-2.5 rounded-xl bg-rose-600 text-white text-xs font-semibold">Stage removal</button>
+            </div>
+            ${state.bulkStagedNotice ? `
+              <button onclick="state.reviewMode='commit'; state.modal='review'; render()" class="w-full py-3 rounded-xl bg-indigo-600 text-white text-xs font-bold">Review album changes</button>
+            ` : ''}
+          </div>
+        `);
+      }
+
+      // --- SCRIPTS VIEW ---
+      if (state.modal === 'scripts') {
+        return sheetWrap('Scripts', `
+          <div class="space-y-3 text-xs">
+            <div class="flex gap-2">
+              <select class="flex-1 px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 font-medium">
+                <option>Preset: Clean tags & organize</option>
+                <option>Preset: Japanese romaji folder</option>
+              </select>
+              <button onclick="showToast('Saved script preset')" class="px-3 py-2 rounded-xl bg-slate-200 dark:bg-slate-700 font-semibold">Save preset</button>
+            </div>
+            <label class="flex items-center gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60">
+              <input type="checkbox" ${state.scriptAllowMoves?'checked':''} onchange="state.scriptAllowMoves=!state.scriptAllowMoves; render()" class="w-4 h-4 accent-indigo-600" />
+              <span class="font-medium">Allow moves within the same root</span>
+            </label>
+            <textarea rows="5" class="w-full p-3 rounded-2xl bg-slate-900 text-emerald-300 font-mono text-[11px] leading-relaxed">${state.scriptText}</textarea>
+            <button onclick="state.scriptRefOpen=!state.scriptRefOpen; render()" class="w-full p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 flex items-center justify-between font-semibold">
+              <span>Function Reference</span>${icons.chevronDown}
+            </button>
+            ${state.scriptRefOpen ? `
+              <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800 space-y-2">
+                <div class="flex items-center justify-between"><span class="font-mono font-bold">$if2(a, b)</span><button onclick="showToast('Inserted $if2()')" class="text-indigo-600 font-semibold">Insert</button></div>
+                <p class="text-slate-500">Returns the first non-empty argument.</p>
+              </div>
+            ` : ''}
+            <div class="grid grid-cols-2 gap-2">
+              <button onclick="state.scriptPreviewType='tag'; render()" class="py-2.5 rounded-xl bg-indigo-600 text-white font-semibold">Preview tag script</button>
+              <button onclick="state.scriptPreviewType='filename'; render()" class="py-2.5 rounded-xl bg-slate-900 dark:bg-slate-700 text-white font-semibold">Preview filename script</button>
+            </div>
+            <div class="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2">
+              <div class="font-bold">${state.scriptPreviewType==='tag' ? 'Tag Preview Diff' : 'Filename Rename Preview'}</div>
+              ${state.scriptPreviewType==='tag' ? `
+                <div class="font-mono text-[11px]"><span class="text-rose-500 line-through">genre: J-Pop</span> → <span class="text-emerald-600">J-POP</span></div>
+                <button onclick="showToast('Staged script changes')" class="w-full py-2 rounded-xl bg-amber-500 text-white font-semibold">Stage script changes</button>
+              ` : `
+                <div class="font-mono text-[11px] break-all"><span class="text-slate-400">/music/japanese/kessoku_band/01.flac</span><br/>→ <span class="text-emerald-600">/music/結束バンド/結束バンド (2022)/01. 青春コンプレックス.flac</span></div>
+                <button onclick="state.modal='review'; render()" class="w-full py-2 rounded-xl bg-indigo-600 text-white font-semibold">Review valid renames</button>
+              `}
+            </div>
+          </div>
+        `);
+      }
+
+      // --- CONFLICT MATCH PANEL ---
+      if (state.modal === 'conflict-match') {
+        return dialogWrap('Match Conflict', `
+          <div class="space-y-3 text-xs">
+            <p class="text-slate-500">Existing draft values differ from the MusicBrainz candidate. Conflicting MBIDs prevent merging automatically.</p>
+            <div class="grid grid-cols-2 gap-2">
+              <div class="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800"><div class="font-bold text-amber-700">Draft</div><div>Title: 花になって</div></div>
+              <div class="p-2.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800"><div class="font-bold text-indigo-700">Candidate</div><div>Title: 花になって (Be a flower)</div></div>
+            </div>
+            <button onclick="state.modal=null; showToast('Replaced draft values and staged match'); render()" class="w-full py-2.5 rounded-xl bg-indigo-600 text-white font-semibold">Replace draft values and stage match</button>
+            <button onclick="state.modal=null; showToast('Kept draft values and staged match'); render()" class="w-full py-2.5 rounded-xl bg-amber-100 text-amber-900 dark:bg-amber-900/40 dark:text-amber-200 font-semibold">Keep draft values and stage match</button>
+            <button onclick="state.modal=null; render()" class="w-full py-2 rounded-xl text-slate-500 font-semibold">Cancel</button>
+          </div>
+        `);
+      }
+
+      // --- REVIEW & COMMIT (Also used for Rollback) ---
+      if (state.modal === 'review') {
+        const isRollback = state.reviewMode === 'rollback';
+        const items = state.tracks.filter(t => state.reviewTrackIds.includes(t.id));
+        const count = items.length || 1;
+        return sheetWrap(isRollback ? 'Review Rollback' : 'Review & Commit', `
+          <div class="space-y-3">
+            <div class="p-3 rounded-2xl ${isRollback?'bg-amber-50 dark:bg-amber-950/40 border-amber-200':'bg-rose-50 dark:bg-rose-950/40 border-rose-200'} border text-xs flex gap-2 items-start">
+              ${icons.alertTriangle}
+              <div><strong>${isRollback?'Rollback writes reverse tags:':'Commit writes directly to media files:'}</strong> A batch can succeed for some files and fail for others. Unsuccessful drafts remain visible.</div>
+            </div>
+            ${items.map(t => `
+              <div class="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2 text-xs">
+                <div class="font-semibold truncate">${t.title}</div>
+                <div class="font-mono text-[10px] text-slate-400 truncate">${t.path}</div>
+                <div class="flex items-center gap-2 font-mono text-[11px]">
+                  <span class="px-2 py-0.5 rounded bg-rose-100 dark:bg-rose-900/40 text-rose-700 dark:text-rose-300 line-through">${isRollback?'J-Pop / Rock':'J-Pop'}</span>
+                  <span>→</span>
+                  <span class="px-2 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300">${isRollback?'J-Pop':'J-Pop / Rock'}</span>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        `, `
+          <div class="grid grid-cols-2 gap-2">
+            <button onclick="state.modal=null; render()" class="py-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold">Back</button>
+            <button onclick="commitChanges()" class="py-3 rounded-xl ${isRollback?'bg-amber-600':'bg-emerald-600'} text-white text-xs font-bold shadow-sm">${isRollback?'Rollback':'Commit'} ${count} file${count===1?'':'s'}</button>
+          </div>
+        `);
+      }
+
+      // --- JOB DETAILS ---
+      if (state.modal === 'job-details') {
+        const j = state.jobs.find(x => x.id === state.activeJobId) || state.jobs[0];
+        return sheetWrap(j.type + ' Details', `
+          <div class="space-y-3 text-xs">
+            <div class="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+              <div class="font-bold">State: ${j.state.toUpperCase()}</div>
+              <div class="text-slate-500 mt-0.5">${j.progress} · ${j.time}</div>
+            </div>
+            <div class="space-y-1.5 font-mono text-[11px]">
+              ${j.files.map(f => `<div class="p-2 rounded-xl bg-slate-100 dark:bg-slate-900 break-all">${f}</div>`).join('')}
+            </div>
+            ${j.state==='interrupted' ? `
+              <button onclick="j.state='completed'; showToast('Interrupted writes reconciled'); state.modal=null; render()" class="w-full py-2.5 rounded-xl bg-amber-600 text-white font-semibold">Reconcile interrupted writes</button>
+            ` : ''}
+            <div class="flex justify-between pt-2">
+              <button onclick="state.jobFilePage=Math.max(1,state.jobFilePage-1); render()" class="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700">Previous file results</button>
+              <button onclick="state.jobFilePage++; render()" class="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700">More file results</button>
+            </div>
+          </div>
+        `);
+      }
+
+      return '';
+    }
+
+    // =========================================================================
+    // ACTIONS
+    // =========================================================================
+    function toggleLibSelect(id) {
+      if (state.libSelected.has(id)) state.libSelected.delete(id);
+      else state.libSelected.add(id);
+      render();
+    }
+    function selectLibPage() {
+      state.tracks.forEach(t => state.libSelected.add(t.id));
+      render();
+    }
+    function addSelectedToWorkspace() {
+      const ws = activeWorkspace();
+      state.libSelected.forEach(id => { if (!ws.trackIds.includes(id)) ws.trackIds.push(id); });
+      const n = state.libSelected.size;
+      state.libSelected.clear();
+      showToast(`Added ${n} track${n===1?'':'s'} to ${ws.name}`, 'View', () => { state.view='workspace'; render(); });
+      render();
+    }
+    function addAlbumToWorkspace(albumName) {
+      const ws = activeWorkspace();
+      let added = 0;
+      state.tracks.filter(t => t.album === albumName).forEach(t => { if (!ws.trackIds.includes(t.id)) { ws.trackIds.push(t.id); added++; } });
+      showToast(`Added ${added} album tracks to ${ws.name}`, 'View', () => { state.view='workspace'; render(); });
+    }
+    function toggleWsSelect(id) {
+      if (state.wsSelected.has(id)) state.wsSelected.delete(id);
+      else state.wsSelected.add(id);
+      render();
+    }
+    function clusterSelected() {
+      state.tracks.forEach(t => { if (state.wsSelected.has(t.id)) t.cluster = t.album; });
+      showToast('Clustered selected tracks by album');
+      render();
+    }
+    function unclusterSelected() {
+      state.tracks.forEach(t => { if (state.wsSelected.has(t.id)) t.cluster = null; });
+      showToast('Unclustered selected tracks');
+      render();
+    }
+    function removeSelectedFromWs() {
+      const ws = activeWorkspace();
+      ws.trackIds = ws.trackIds.filter(id => !state.wsSelected.has(id));
+      state.wsSelected.clear();
+      showToast('Removed tracks from workspace (files remain on disk)');
+      render();
+    }
+    function openTrackEditor(id) {
+      state.editingTrackId = id;
+      state.editorShowConflict = true;
+      state.modal = 'track-editor';
+      render();
+    }
+    function commitChanges() {
+      const isRollback = state.reviewMode === 'rollback';
+      state.jobs.unshift({
+        id: 'j' + Date.now(),
+        type: isRollback ? 'Rollback Tags' : 'Commit Tags',
+        state: 'completed',
+        progress: `${state.reviewTrackIds.length} / ${state.reviewTrackIds.length} files`,
+        written: state.reviewTrackIds.length,
+        failed: 0,
+        time: 'Just now',
+        canRollback: !isRollback,
+        files: state.reviewTrackIds.map(id => {
+          const t = state.tracks.find(x => x.id === id);
+          if (t && !isRollback) t.status = 'committed';
+          return `${t ? t.path : id} — ${isRollback ? 'Rolled back' : 'Written'}`;
+        })
+      });
+      state.modal = null;
+      state.view = 'activity';
+      showToast(isRollback ? 'Rollback complete' : 'Commit job handed off to Activity');
+      render();
+    }
+    function triggerScan(id, label) {
+      const r = state.roots.find(x => x.id === id);
+      if (r) r.lastScan = 'Just now';
+      state.jobs.unshift({ id: 'j'+Date.now(), type: label, state: 'running', progress: 'Scanning…', written: 0, failed: 0, time: 'Just now', canRollback: false, files: [`Scanning ${r.label}...`] });
+      showToast(`${label} queued for ${r.label}`);
+      render();
+    }
+    function togglePauseRoot(id) {
+      const r = state.roots.find(x => x.id === id);
+      if (r) { r.paused = !r.paused; r.state = r.paused ? 'Paused' : 'Idle'; }
+      render();
+    }
+    function cancelJob(id) {
+      const j = state.jobs.find(x => x.id === id);
+      if (j) j.state = 'interrupted';
+      showToast('Job cancelled');
+      render();
+    }
+
+    // =========================================================================
+    // TOAST RENDERER
+    // =========================================================================
+    function renderToasts() {
+      if (!state.toasts.length) return '';
+      return `
+        <div class="absolute bottom-20 left-4 right-4 flex flex-col gap-2 z-50 pointer-events-none">
+          ${state.toasts.map(t => `
+            <div class="pointer-events-auto px-3.5 py-2.5 rounded-2xl bg-slate-900 dark:bg-slate-800 text-white text-xs font-medium shadow-xl border border-slate-700 flex items-center justify-between gap-2 animate-fade-in">
+              <span>${t.message}</span>
+              ${t.actionLabel ? `<button onclick="state.toasts=[]; (${t.onAction.toString()})()" class="text-indigo-400 font-bold shrink-0">${t.actionLabel}</button>` : ''}
+            </div>
+          `).join('')}
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // MAIN RENDER
+    // =========================================================================
+    function render() {
+      // Keep the filter bar's scroll position across redraws
+      const x = document.getElementById('filter-chips')?.scrollLeft;
+      if (x !== undefined) state.chipScroll = x;
+      // A sheet that is already open should redraw in place: no replayed animation, same scroll
+      const same = state.modal && state.modal === state.shownModal;
+      const scrolls = same ? [...document.querySelectorAll('#app [class*="overflow-y-auto"]')].map(e => e.scrollTop) : [];
+      if (!same) state.sheetExpanded = false;
+      // Selecting a row redraws the screen: keep the list's place and don't replay the selection bar
+      const place = () => [state.view, state.libMode, state.libScope?.name, state.activeWsId, state.wsFilter, state.libFilter].join('|');
+      const lists = () => [...document.querySelectorAll('#app [class*="overflow-y-auto"]')].filter(e => !e.closest('.z-40'));
+      const samePlace = state.shownPlace === place();
+      const tops = samePlace ? lists().map(e => e.scrollTop) : [];
+      const hadBar = [...document.querySelectorAll('#app .drag-sheet')].some(e => !e.closest('.z-40'));
+      renderScreen();
+      lists().forEach((e, i) => e.scrollTop = tops[i] || 0);
+      state.shownPlace = place();
+      if (hadBar && samePlace) document.querySelectorAll('#app .animate-slide-up').forEach(e => {
+        if (e.closest('.z-40')) return;
+        e.classList.remove('animate-slide-up');
+        e.classList.add('drag-sheet');
+        e.insertAdjacentHTML('afterbegin', '<div class="grab" aria-hidden="true"><span></span></div>');
+      });
+      document.querySelectorAll('#app .animate-slide-up').forEach(el => {
+        el.classList.add('drag-sheet');
+        if (el.closest('.z-40') && same && state.sheetExpanded) el.classList.add('expanded');
+        el.insertAdjacentHTML('afterbegin', '<div class="grab" aria-hidden="true"><span></span></div>');
+      });
+      if (same) {
+        document.querySelectorAll('#app .animate-slide-up, #app .animate-fade-in').forEach(e => e.classList.remove('animate-slide-up', 'animate-fade-in'));
+        document.querySelectorAll('#app [class*="overflow-y-auto"]').forEach((e, i) => e.scrollTop = scrolls[i] || 0);
+      }
+      state.shownModal = state.modal;
+      const bar = document.getElementById('filter-chips');
+      if (bar) bar.scrollLeft = state.chipScroll || 0;
+    }
+
+    function renderScreen() {
+      const app = document.getElementById('app');
+      let body = '';
+      if (state.view === 'library') body = renderLibrary();
+      else if (state.view === 'workspace') body = renderWorkspace();
+      else if (state.view === 'search') body = renderSearch();
+      else if (state.view === 'activity') body = renderActivity();
+
+      app.innerHTML = `
+        ${renderHeader()}
+        <main class="flex-1 flex flex-col min-h-0 relative overflow-hidden">
+          ${body}
+        </main>
+        ${renderBottomNav()}
+        ${renderToasts()}
+        ${renderModal()}
+      `;
+    }
+
+    applyTheme();
+    render();
+  
+    document.addEventListener('click', e => {
+      const row = e.target.closest('[data-row]');
+      if (!row || e.target.closest('button, input, a, select, label')) return;
+      const main = [...row.querySelectorAll(':scope > button')].pop();
+      if (main) main.click();
+    });
+  
+    // Hold the pressed look briefly, so quick taps and redraws still show it
+    const PRESSABLE = 'button, summary, [data-row]';
+    const pressKey = el => el.tagName + el.getAttribute('onclick') + el.getAttribute('aria-label') + el.textContent.trim();
+    function flash(el) { el.classList.add('pressed'); setTimeout(() => el.classList.remove('pressed'), 180); }
+    document.addEventListener('click', e => {
+      const el = e.target.closest(PRESSABLE);
+      if (!el) return;
+      const key = pressKey(el);
+      flash(el);
+      setTimeout(() => {
+        if (el.isConnected) return;
+        const again = [...document.querySelectorAll(PRESSABLE)].find(x => pressKey(x) === key);
+        if (again) flash(again);
+      });
+    }, true);
+    document.addEventListener('touchstart', () => {}, { passive: true });
+  
+    // Drag a sheet up to expand, down to collapse or dismiss
+    function setExpanded(sheet, open) {
+      state.sheetExpanded = open;
+      sheet.style.transition = '';
+      sheet.classList.remove('animate-slide-up');
+      sheet.classList.toggle('expanded', open);
+    }
+    document.addEventListener('click', e => {
+      const sheet = e.target.closest('.grab')?.closest('.drag-sheet');
+      if (sheet && sheet.closest('.z-40') && !(Date.now() - state.draggedAt < 300)) setExpanded(sheet, !state.sheetExpanded);
+    });
+    let pull = null;
+    function pullStart(target, x, y) {
+      const sheet = target.closest('.drag-sheet');
+      if (!sheet) return;
+      const onHandle = !!target.closest('.grab');
+      if (!onHandle) {
+        if (target.closest('input, textarea, select')) return;
+        // Content that is scrolled down keeps scrolling instead
+        for (let n = target; n && n !== sheet.parentElement; n = n.parentElement) if (n.scrollTop > 0) return;
+      }
+      pull = { sheet, x, y, dy: 0, active: false, last: y, time: performance.now(), speed: 0 };
+    }
+    function pullMove(x, y, e) {
+      if (!pull) return;
+      const dy = y - pull.y;
+      // Partly open: an upward drag expands the sheet before anything scrolls
+      if (!pull.active && dy < 0 && -dy > Math.abs(x - pull.x) && pull.sheet.closest('.z-40') && !state.sheetExpanded) {
+        if (e.cancelable) e.preventDefault();
+        if (dy < -30) { setExpanded(pull.sheet, true); pull = null; }
+        return;
+      }
+      if (!pull.active) {
+        if (Math.abs(dy) < 8 && Math.abs(x - pull.x) < 8) return;
+        if (dy <= 0 || Math.abs(x - pull.x) > dy) { pull = null; return; }
+        pull.active = true;
+        pull.sheet.classList.remove('animate-slide-up');
+        pull.sheet.classList.add('pulling');
+        pull.sheet.style.transition = 'none';
+      }
+      if (e.cancelable) e.preventDefault();
+      const now = performance.now();
+      pull.speed = (y - pull.last) / Math.max(now - pull.time, 1);
+      pull.last = y; pull.time = now; pull.dy = Math.max(dy, 0);
+      pull.sheet.style.transform = `translateY(${pull.dy}px)`;
+    }
+    function pullEnd(cancelled) {
+      const d = pull; pull = null;
+      if (!d || !d.active) return;
+      state.draggedAt = Date.now(); // so a mouse drag isn't also read as a tap
+      const flick = d.speed > 0.5 && d.dy > 30 && performance.now() - d.time < 100;
+      const close = cancelled !== true && (flick || d.dy > Math.min(140, d.sheet.offsetHeight * 0.4));
+      d.sheet.classList.remove('pulling');
+      d.sheet.style.transition = 'transform .25s cubic-bezier(.22,1,.36,1)';
+      d.sheet.style.transform = close ? 'translateY(110%)' : '';
+      // From full height, a shorter pull collapses first; a very long one closes
+      if (close && state.sheetExpanded && d.dy < d.sheet.offsetHeight * 0.6) {
+        d.sheet.style.transform = '';
+        setExpanded(d.sheet, false);
+        return;
+      }
+      if (!close) return;
+      setTimeout(() => {
+        if (!d.sheet.isConnected) return;
+        const overlay = d.sheet.closest('.z-40');
+        if (overlay) (d.sheet.querySelector('button[aria-label="Back"]') || d.sheet.querySelector('button'))?.click();
+        else { state.wsSelected.clear(); render(); }
+      }, 220);
+    }
+    document.addEventListener('touchstart', e => e.touches.length === 1 && pullStart(e.target, e.touches[0].clientX, e.touches[0].clientY), { passive: true });
+    document.addEventListener('touchmove', e => pullMove(e.touches[0].clientX, e.touches[0].clientY, e), { passive: false });
+    document.addEventListener('touchend', () => pullEnd());
+    document.addEventListener('touchcancel', () => pullEnd(true));
+    document.addEventListener('mousedown', e => e.target.closest('.grab') && pullStart(e.target, e.clientX, e.clientY));
+    document.addEventListener('mousemove', e => pullMove(e.clientX, e.clientY, e));
+    document.addEventListener('mouseup', () => pullEnd());
+  </script>
+</body>
+</html>

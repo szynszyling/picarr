@@ -1,0 +1,8 @@
+services:
+  picarr:
+    volumes:
+      - type: bind
+        source: "${PICARR_MUSIC_PATH:?Set PICARR_MUSIC_PATH to your music directory}"
+        target: /music
+        bind:
+          create_host_path: false
