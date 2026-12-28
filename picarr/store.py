@@ -64,6 +64,16 @@ PRAGMA user_version=1;
 """
 
 
+# Additive objects that older releases ignore, so they need no schema version.
+EXTRAS = """
+CREATE TABLE IF NOT EXISTS search_readings(search TEXT PRIMARY KEY, readings TEXT NOT NULL)
+    WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS files_same_track ON files(artist,title,album);
+CREATE INDEX IF NOT EXISTS files_title_sort ON files(picarr_normalize(title),id);
+CREATE INDEX IF NOT EXISTS files_artist_sort ON files(picarr_normalize(artist),id);
+"""
+
+
 class Problem(Exception):
     def __init__(self, status, code, message):
         super().__init__(message)
@@ -194,6 +204,15 @@ class Store:
                 """)
             elif version != 12:
                 raise RuntimeError(f"Unsupported index schema {version}")
+        with self.connect() as db:
+            db.executescript(EXTRAS)
+        # Closing the last WAL connection forces a checkpoint. Keep one open so
+        # the short-lived connections below stay cheap.
+        self._keeper = sqlite3.connect(path, check_same_thread=False)
+        self._keeper.execute("PRAGMA user_version").fetchone()
+
+    def close(self):
+        self._keeper.close()
 
     @contextlib.contextmanager
     def connect(self, write=False):
@@ -201,7 +220,7 @@ class Store:
         db.row_factory = sqlite3.Row
         db.create_function("picarr_normalize", 1, normalize, deterministic=True)
         db.create_function(
-            "picarr_search_matches", 2, search_matches, deterministic=True
+            "picarr_search_matches", -1, search_matches, deterministic=True
         )
         db.create_function(
             "picarr_folder",

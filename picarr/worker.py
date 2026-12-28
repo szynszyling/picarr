@@ -15,6 +15,7 @@ from .albums import (
     reconcile_verified_editions,
     refresh_album,
 )
+from .japanese_search import stored_readings
 from .media import (
     DIR,
     directory,
@@ -35,14 +36,31 @@ class Cancelled(Exception):
     pass
 
 
-def enumerate_audio(fd, extensions, prefix=""):
+def printable(path):
+    return os.fsencode(path).decode("utf-8", "backslashreplace")
+
+
+def enumerate_audio(fd, extensions, skipped, prefix=""):
+    """Yield audio files, collecting (code, path) for entries that cannot be indexed."""
     with os.scandir(fd) as entries:
         for entry in entries:
             path = prefix + entry.name
+            try:
+                entry.name.encode("utf-8")
+            except UnicodeEncodeError:
+                if entry.is_dir(follow_symlinks=False) or (
+                    Path(entry.name).suffix.lower() in extensions
+                ):
+                    skipped.append(("invalid_filename", path))
+                continue
             if entry.is_dir(follow_symlinks=False):
-                child = os.open(entry.name, DIR, dir_fd=fd)
                 try:
-                    yield from enumerate_audio(child, extensions, path + "/")
+                    child = os.open(entry.name, DIR, dir_fd=fd)
+                except PermissionError:
+                    skipped.append(("folder_permission", path + "/"))
+                    continue
+                try:
+                    yield from enumerate_audio(child, extensions, skipped, path + "/")
                 finally:
                     os.close(child)
             elif (
@@ -59,6 +77,7 @@ class Worker:
         self.roots = roots
         self.stopped = stopped
         self.providers = Providers(self)
+        self.readings_cursor = ("files", 0)
         from picard.config import get_config
 
         naming = get_config().setting
@@ -114,7 +133,8 @@ class Worker:
                 "SELECT * FROM jobs WHERE state='queued' ORDER BY created LIMIT 1"
             ).fetchone()
         if row is None:
-            return False
+            return self.index_readings()
+        self.readings_cursor = ("files", 0)
         with self.store.connect(write=True) as db:
             if not db.execute(
                 "UPDATE jobs SET state='running',updated=? WHERE id=? AND state='queued'",
@@ -169,6 +189,41 @@ class Worker:
                         row["id"],
                     ),
                 )
+        return True
+
+    def index_readings(self, limit=100):
+        """Precompute a batch of search readings while the queue is idle."""
+        if self.readings_cursor is None:
+            return False
+        table, after = self.readings_cursor
+        with self.store.connect() as db:
+            batch = db.execute(
+                f"SELECT rowid,search,EXISTS (SELECT 1 FROM search_readings AS saved "
+                f"WHERE saved.search={table}.search) AS saved "
+                f"FROM {table} WHERE rowid>? ORDER BY rowid LIMIT ?",
+                (after, limit),
+            ).fetchall()
+        rows = [
+            (row["search"], stored_readings(row["search"]))
+            for row in batch
+            if not row["saved"]
+        ]
+        if rows:
+            with self.store.connect(write=True) as db:
+                db.executemany(
+                    "INSERT OR IGNORE INTO search_readings VALUES (?,?)", rows
+                )
+        if batch:
+            self.readings_cursor = (table, batch[-1]["rowid"])
+        elif table == "files":
+            self.readings_cursor = ("albums", 0)
+        else:
+            with self.store.connect(write=True) as db:
+                db.execute(
+                    "DELETE FROM search_readings WHERE search NOT IN "
+                    "(SELECT search FROM files UNION SELECT search FROM albums)"
+                )
+            self.readings_cursor = None
         return True
 
     def observe(
@@ -265,23 +320,59 @@ class Worker:
                         raise ValueError(
                             f"{label} points to a different directory or mount."
                         )
+                    with self.store.connect() as db:
+                        known = {}
+                        if not payload["force"]:
+                            known = {
+                                row["path"]: (row["id"], row["stamp"])
+                                for row in db.execute(
+                                    "SELECT id,path,stamp FROM files "
+                                    "WHERE root=? AND state='available'",
+                                    (root,),
+                                )
+                            }
+                    skipped = []
+                    unchanged = []
                     for parent, name, relative in enumerate_audio(
-                        root_fd, self.media.extensions
+                        root_fd, self.media.extensions, skipped
                     ):
-                        self.checkpoint(job)
+                        if self.stopped.is_set():
+                            raise Cancelled
                         progress["enumerated"] += 1
-                        self.scan_file(
-                            job,
-                            root,
-                            parent,
-                            name,
-                            relative,
-                            generation,
-                            payload["force"],
-                            progress,
-                        )
+                        row = known.get(relative)
+                        if row and self.unchanged(parent, name, row[1]):
+                            unchanged.append((generation, row[0]))
+                            progress["skipped"] += 1
+                        else:
+                            self.scan_file(
+                                job,
+                                root,
+                                parent,
+                                name,
+                                relative,
+                                generation,
+                                payload["force"],
+                                progress,
+                            )
                         if progress["enumerated"] % 20 == 0:
+                            self.mark_seen(unchanged)
                             self.checkpoint(job, progress)
+                    self.mark_seen(unchanged)
+                    for code, relative in skipped:
+                        progress["failed"] += 1
+                        if len(root_errors) < 100:
+                            reason = (
+                                "Check read permissions on this folder"
+                                if code == "folder_permission"
+                                else "Rename this entry to valid UTF-8"
+                            )
+                            root_errors.append(
+                                {
+                                    "root": label,
+                                    "code": code,
+                                    "message": f"{reason}: {printable(relative)}",
+                                }
+                            )
                     self.checkpoint(job, progress)
                     with directory(path) as current:
                         current_info = os.fstat(current)
@@ -291,6 +382,14 @@ class Worker:
                         ):
                             raise ValueError(f"{label} changed during enumeration.")
                     with self.store.connect(write=True) as db:
+                        # Files in an unreadable folder are unknown, not missing.
+                        for code, prefix in skipped:
+                            if code == "folder_permission":
+                                db.execute(
+                                    "UPDATE files SET generation=? "
+                                    "WHERE root=? AND substr(path,1,?)=?",
+                                    (generation, root, len(prefix), prefix),
+                                )
                         condition = (
                             "root=? AND generation IS NOT ? AND state!='missing'"
                         )
@@ -333,6 +432,20 @@ class Worker:
             progress.pop("root_errors")
         self.checkpoint(job, progress)
         return "partial" if progress["failed"] else "done"
+
+    @staticmethod
+    def unchanged(parent, name, known_stamp):
+        try:
+            with opened(parent, name) as (_, info):
+                return stamp(info) == known_stamp
+        except (OSError, ValueError):
+            return False  # scan_file reports the failure
+
+    def mark_seen(self, unchanged):
+        if unchanged:
+            with self.store.connect(write=True) as db:
+                db.executemany("UPDATE files SET generation=? WHERE id=?", unchanged)
+            unchanged.clear()
 
     def scan_file(self, job, root, parent, name, relative, generation, force, progress):
         with self.store.connect() as db:

@@ -92,6 +92,8 @@ docker compose -f compose.yaml -f compose.music.example.yaml up -d --build --wai
 
 Open [Picarr on the host](http://127.0.0.1:8081) and sign in as `picarr` with the password in `data/password`. Set `TZ` and `PICARR_HOST` in your Compose environment as needed. For several roots, add an explicit bind mount per root and map each stable label to its container path in `PICARR_ROOTS`. Use a read-only bind for roots where the service should only index. Keep SQLite on local storage with reliable locking, and keep the data, config, artwork and music directories distinct.
 
+Without a password, Picarr answers only requests addressed to `localhost` or an IP address. To use a hostname in that mode, list it in `PICARR_ALLOWED_HOSTS` (comma-separated).
+
 For private LAN demo access, the [LAN demo override](compose.lan-demo.example.yaml) disables the password and requires an explicit opt-in inside the service. Add the file to the Compose command and set `PICARR_HOST` to the intended LAN address. Use disposable fixtures for this mode. For ordinary remote access, keep authentication enabled and terminate TLS in a reverse proxy or use a VPN. With SWAG on a shared Docker network, proxy to `http://picarr:8080` and preserve the original `Host` header. Keep any published backend port on loopback so clients reach SWAG rather than the backend directly.
 
 ### Back up, upgrade and restore

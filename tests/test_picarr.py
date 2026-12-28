@@ -1412,6 +1412,7 @@ def test_job_file_results_page_past_first_hundred(service):
 def test_album_bulk_edit_spans_pages_and_requires_unchanged_membership(service):
     album = "a" * 64
     with sqlite3.connect(service.home / "state" / "picarr.sqlite3") as db:
+        db.create_function("picarr_normalize", 1, str.casefold, deterministic=True)
         db.executemany(
             "INSERT INTO files(id,root,path,state,group_id) VALUES (?,'test',?,'available',?)",
             [(f"{index:032x}", f"{index}.flac", album) for index in range(101)],
@@ -2223,3 +2224,68 @@ def test_album_mapping_accepts_multiple_files_with_the_same_verified_release_tra
         {},
     )
     assert unresolved["unmatched"] == 1
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
+def test_unreadable_folder_is_reported_and_does_not_hide_files(service):
+    folder = service.root / "locked"
+    folder.mkdir()
+    shutil.copyfile(FIXTURES / "test.mp3", folder / "inside.mp3")
+    service.scan()
+    shutil.copyfile(FIXTURES / "test.mp3", service.root / "new.mp3")
+    folder.chmod(0)
+    try:
+        result = service.scan()
+        assert result["state"] == "partial", result
+        assert result["progress"]["read"] == 1
+        assert result["progress"]["missing"] == 0
+        assert result["progress"]["root_errors"][0]["code"] == "folder_permission"
+        states = {row["path"]: row["state"] for row in service.files()}
+        assert states["locked/inside.mp3"] == "available"
+        assert service.request("roots")[0]["state"] == "available"
+    finally:
+        folder.chmod(0o755)
+
+
+def test_non_utf8_filename_is_skipped_without_aborting_the_scan(service):
+    shutil.copyfile(FIXTURES / "test.mp3", os.fsencode(service.root) + b"/caf\xe9.mp3")
+    result = service.scan()
+    assert result["state"] == "partial", result
+    assert result["progress"]["read"] == 2
+    assert result["progress"]["root_errors"][0]["code"] == "invalid_filename"
+    assert "caf\\xe9.mp3" in result["progress"]["root_errors"][0]["message"]
+
+
+def test_passwordless_service_rejects_unexpected_hostnames(service):
+    url = f"http://127.0.0.1:{service.port}/api/v1/roots"
+    for host, status in (
+        ("attacker.example", 403),
+        ("attacker.example:8080", 403),
+        ("localhost:8080", 200),
+        ("192.168.1.20:8080", 200),
+        ("[::1]:8080", 200),
+    ):
+        try:
+            response = urlopen(Request(url, headers={"Host": host}), timeout=3)
+        except HTTPError as exc:
+            response = exc
+        with response:
+            assert response.status == status, host
+
+
+def test_search_readings_are_saved_while_idle(service):
+    path = service.root / "日本語-test.mp3"
+    tags = ID3(path)
+    tags.add(TIT2(encoding=3, text=["ナイトメア"]))
+    tags.save()
+    service.scan()
+
+    def saved():
+        database = service.home / "state" / "picarr.sqlite3"
+        with contextlib.closing(sqlite3.connect(database)) as db:
+            return db.execute(
+                "SELECT COUNT(*) FROM search_readings WHERE readings LIKE '%naitomea%'"
+            ).fetchone()[0]
+
+    eventually(saved)
+    assert len(service.request("library/files?q=naitomea")["items"]) == 1

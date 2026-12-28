@@ -27,8 +27,15 @@ def _readings(text):
     return hiragana, hepburn, kunrei
 
 
-def matches(text, query):
-    """Both arguments are already Unicode-normalized and case-folded."""
+def stored_readings(text):
+    """Serialise the readings of indexed text so searches need not derive them."""
+    if not _JAPANESE.search(text):
+        return ""
+    return "\x1f".join(_readings.__wrapped__(text))
+
+
+def matches(text, query, stored=None):
+    """Text and query are already Unicode-normalized and case-folded."""
     if query in text:
         return True
     japanese_text = _JAPANESE.search(text)
@@ -36,7 +43,10 @@ def matches(text, query):
     if not (japanese_text or japanese_query):
         return False
 
-    text_hira, *text_romaji = _readings(text) if japanese_text else (text, text)
+    if not japanese_text:
+        text_hira, *text_romaji = text, text
+    else:
+        text_hira, *text_romaji = stored.split("\x1f") if stored else _readings(text)
     query_hira, *query_romaji = _readings(query) if japanese_query else (query, query)
     if query_hira and query_hira in text_hira:
         return True

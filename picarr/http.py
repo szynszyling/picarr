@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 import base64
 import hmac
+import ipaddress
 import json
 import logging
 import re
@@ -40,6 +41,13 @@ ID = re.compile(r"[0-9a-f]{32}")
 TAG = re.compile(r"[^\x00-\x1f\x7f=~]{1,100}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 MBID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+
+
+# Use readings saved by the worker, deriving them only for rows not yet covered.
+SEARCH = (
+    "picarr_search_matches({0}.search,?,"
+    "(SELECT readings FROM search_readings WHERE search={0}.search))"
+)
 
 
 # Compare the current indexed tags with the saved proposal, even after a commit.
@@ -163,13 +171,14 @@ def musicbrainz_tag_patch(source, protected):
 class Server(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, address, store, roots, artwork, password):
+    def __init__(self, address, store, roots, artwork, password, allowed_hosts=()):
         if ":" in address[0]:
             self.address_family = socket.AF_INET6
         self.store = store
         self.roots = roots
         self.artwork = artwork
         self.password = password.encode()
+        self.allowed_hosts = {"localhost", *allowed_hosts}
         parser = ScriptParser()
         parser.load_functions()
         self.script_reference = [
@@ -274,6 +283,20 @@ class Handler(BaseHTTPRequestHandler):
         if not valid:
             raise Problem(401, "unauthorized", "Sign in to Picarr.")
 
+    def check_host(self):
+        # Without a password, a DNS-rebound website would otherwise be same-origin.
+        # IP literals cannot be rebound; names must be expected.
+        if self.server.password:
+            return
+        try:
+            host = urlsplit("//" + self.headers.get("Host", "")).hostname or ""
+            if host not in self.server.allowed_hosts:
+                ipaddress.ip_address(host)
+        except ValueError:
+            raise Problem(
+                403, "host", "Add this hostname to PICARR_ALLOWED_HOSTS."
+            ) from None
+
     def body(self):
         if (
             self.headers.get("X-Picarr-Request") != "1"
@@ -305,6 +328,7 @@ class Handler(BaseHTTPRequestHandler):
                     db.execute("SELECT id FROM roots LIMIT 1").fetchone()
                 self.reply({"status": "ready", "schema": 12})
                 return
+            self.check_host()
             self.authenticate()
             if self.command == "GET" and re.fullmatch(
                 r"/fonts/[a-z0-9-]+\.woff2", parts.path
@@ -437,12 +461,13 @@ class Handler(BaseHTTPRequestHandler):
                 "AND other.artist=files.artist AND other.title=files.title "
                 "AND other.album=files.album AND abs(other.duration-files.duration)<=1000)"
             ),
+            # One grouped pass; a correlated subquery rescans common album names per row.
             "inconsistent_album_artists": (
-                "files.state='available' AND album!='' AND EXISTS "
-                "(SELECT 1 FROM files other WHERE other.id!=files.id AND other.state='available' "
-                "AND other.root=files.root AND other.album=files.album "
-                "AND picarr_folder(other.path)=picarr_folder(files.path) "
-                "AND other.albumartist!=files.albumartist)"
+                "files.state='available' AND album!='' AND "
+                "(files.root,album,picarr_folder(path)) IN "
+                "(SELECT root,album,picarr_folder(path) FROM files "
+                "WHERE state='available' AND album!='' GROUP BY 1,2,3 "
+                "HAVING MIN(albumartist)!=MAX(albumartist))"
             ),
         }
         with self.server.store.connect() as db:
@@ -614,7 +639,8 @@ class Handler(BaseHTTPRequestHandler):
                         f"SELECT id,title,artist,count,art,{draft_count},{match_draft} AS match_draft,{accepted_match} AS match_accepted,"
                         + ALBUM_MUSICBRAINZ_DIFF.format(workspace="?")
                         + " AS musicbrainz_diff "
-                        "FROM albums WHERE picarr_search_matches(search,?)"
+                        "FROM albums WHERE "
+                        + SEARCH.format("albums")
                         + (" AND artist=?" if artist else "")
                         + qualified
                         + f" ORDER BY {expression},id",
@@ -632,7 +658,8 @@ class Handler(BaseHTTPRequestHandler):
                     )
                 return self.page(
                     db,
-                    f"SELECT id,title,artist,count,art FROM albums WHERE ({expression},id)>(?,?) AND picarr_search_matches(search,?)"
+                    f"SELECT id,title,artist,count,art FROM albums WHERE ({expression},id)>(?,?) AND "
+                    + SEARCH.format("albums")
                     + (" AND artist=?" if artist else "")
                     + f" ORDER BY {expression},id LIMIT 41",
                     (previous[0] if previous else "", cursor, q, artist)
@@ -693,10 +720,10 @@ class Handler(BaseHTTPRequestHandler):
                     match_expression = "(items.assignment IS NOT NULL OR matched=1)"
                     return self.page(
                         db,
-                        """SELECT files.id,title,artist,album,art,path,group_id,local_only,items.selected,cluster,cluster_id,assignment,files.matched,
+                        f"""SELECT files.id,title,artist,album,art,path,group_id,local_only,items.selected,cluster,cluster_id,assignment,files.matched,
                                      (patch IS NOT NULL OR art_patch IS NOT NULL) AS dirty,files.state,roots.state AS root_state
                                      FROM items JOIN files ON files.id=items.file JOIN roots ON roots.id=files.root
-                                     WHERE workspace=? AND files.id>? AND picarr_search_matches(search,?)"""
+                                     WHERE workspace=? AND files.id>? AND {SEARCH.format("files")}"""
                         + (f" AND {match_expression}=?" if marker else "")
                         + " ORDER BY files.id LIMIT 41",
                         (workspace, cursor, q, int(marker == "matched"))
@@ -732,7 +759,9 @@ class Handler(BaseHTTPRequestHandler):
                                  files.matched, (patch IS NOT NULL OR art_patch IS NOT NULL) AS dirty FROM files JOIN roots ON roots.id=files.root
                                  WHERE """
                     + boundary
-                    + " AND picarr_search_matches(search,?) AND "
+                    + " AND "
+                    + SEARCH.format("files")
+                    + " AND "
                     + "("
                     + conditions[flag]
                     + ")"

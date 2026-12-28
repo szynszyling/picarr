@@ -67,7 +67,15 @@ def main():
         media = Media(config / "picard.ini", artwork)
         stopped = threading.Event()
         worker = Worker(store, media, roots, stopped)
-        server = Server((args.bind, args.port), store, roots, artwork, password)
+        allowed_hosts = os.environ.get("PICARR_ALLOWED_HOSTS", "").split(",")
+        server = Server(
+            (args.bind, args.port),
+            store,
+            roots,
+            artwork,
+            password,
+            [host.strip().lower() for host in allowed_hosts if host.strip()],
+        )
         for sig in (signal.SIGTERM, signal.SIGINT):
             signal.signal(sig, lambda *_: stopped.set())
         thread = threading.Thread(target=server.serve_forever)
@@ -83,6 +91,7 @@ def main():
             server.server_close()
             thread.join()
             media.tagger.run_cleanup()
+            store.close()
 
 
 if __name__ == "__main__":
