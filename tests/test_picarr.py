@@ -527,6 +527,37 @@ def test_reconcile_after_process_exits_between_replace_and_finalize(service):
     assert on_disk.stat().st_ino == inode
 
 
+def test_script_preview_delivers_large_request_to_slow_starting_runner(monkeypatch):
+    from types import SimpleNamespace
+
+    from picarr import providers
+
+    popen = subprocess.Popen
+
+    def slow_runner(command, **kwargs):
+        return popen(
+            [
+                command[0],
+                "-c",
+                (
+                    "import json,sys,time; time.sleep(.45); data=json.load(sys.stdin); "
+                    "print(json.dumps({'results':[{'tracks':len(data['items'])}]}))"
+                ),
+            ],
+            **kwargs,
+        )
+
+    monkeypatch.setattr(providers.subprocess, "Popen", slow_runner)
+    monkeypatch.setattr(providers, "SCRIPT_WALL_SECONDS", 3)
+    provider = providers.Providers(
+        SimpleNamespace(media=SimpleNamespace(tagger=None), checkpoint=lambda job: None)
+    )
+    row = {"tags": json.dumps({"comment": ["x" * 2048]}), "patch": None, "duration": 0}
+    assert provider.evaluate_scripts("job", "$delete(comment)", [row] * 100) == [
+        {"tracks": 100}
+    ]
+
+
 def test_bulk_inspection_respects_drafts_and_detects_stale_rows(service):
     service.scan()
     files = [item["id"] for item in service.files()]
@@ -672,7 +703,7 @@ def test_online_backup_contains_committed_wal_state(service):
         )
         assert db.execute("PRAGMA quick_check").fetchone()[0] == "ok"
         assert db.execute("SELECT COUNT(*) FROM files").fetchone()[0] == 2
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 11
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 12
 
 
 def test_tag_rollback_requires_review_and_detects_conflicts(service):
@@ -1385,6 +1416,19 @@ def test_album_bulk_edit_spans_pages_and_requires_unchanged_membership(service):
             "INSERT INTO files(id,root,path,state,group_id) VALUES (?,'test',?,'available',?)",
             [(f"{index:032x}", f"{index}.flac", album) for index in range(101)],
         )
+        db.execute(
+            "UPDATE files SET tags=?,patch=? WHERE path='100.flac'",
+            ('{"genre":["Rock"],"title":["Album track"]}', '{"customtag":["Draft"]}'),
+        )
+    discovered = service.request("edits/inspect", "POST", {"album": album})
+    assert discovered["tags"] == ["customtag", "genre", "title"]
+    assert len(discovered["files"]) == 101
+    file_id = next(
+        item["id"] for item in discovered["files"] if item["path"] == "0.flac"
+    )
+    assert service.request("edits/inspect", "POST", {"files": [file_id]})["tags"] == []
+    with sqlite3.connect(service.home / "state" / "picarr.sqlite3") as db:
+        db.execute("UPDATE files SET patch=NULL WHERE path='100.flac'")
     inspected = service.request(
         "edits/inspect", "POST", {"album": album, "tag": "albumartist"}
     )
@@ -1577,6 +1621,25 @@ def test_library_search_matches_japanese_readings(
         assert any(row[field] == expected for row in result["items"]), query
 
 
+def test_release_preference_options_and_order_round_trip(service):
+    options = service.request("release-preference-options")
+    assert options["countries"]["XW"] == "[Worldwide]"
+    assert options["countries"]["JP"] == "Japan"
+    assert options["formats"]["Digital Media"] == "Digital Media"
+    assert "Album" in options["types"]
+    assert "Soundtrack" in options["types"]
+    preferences = {
+        "countries": ["XW", "JP"],
+        "formats": ["Digital Media", "CD"],
+        "types": ["Album", "Soundtrack"],
+        "statuses": ["Official"],
+        "scripts": [],
+    }
+    service.request("album-preferences", "POST", preferences)
+    saved = service.request("album-preferences")
+    assert {key: saved[key] for key in preferences} == preferences
+
+
 def test_album_compatibility_distinguishes_discs_and_stable_local_identity():
     from picarr.album_match import compare_album
     from picarr.albums import album_key
@@ -1611,6 +1674,12 @@ def test_album_compatibility_distinguishes_discs_and_stable_local_identity():
     assert [item["release_track"] for item in matched["mapping"]] == [1, 0]
     assert matched["ambiguous"] == 0
     assert matched["compatibility"] > 0.95
+    worldwide = compare_album(
+        local, album | {"country": "XW"}, tracks, {"countries": ["XW", "JP"]}
+    )
+    japanese = compare_album(local, album, tracks, {"countries": ["XW", "JP"]})
+    assert worldwide["compatibility"] == japanese["compatibility"]
+    assert worldwide["ranking_score"] > japanese["ranking_score"]
     partial = compare_album(local[:1], album, tracks, {})
     assert partial["unmatched"] == 0 and partial["missing"] == 1
     assert partial["compatibility"] > 0.85
@@ -1629,7 +1698,11 @@ def test_album_compatibility_distinguishes_discs_and_stable_local_identity():
 def test_batch_album_lookup_acceptance_and_commit_keep_album_id(service):
     release = json.loads((FIXTURES / "ws_data" / "release_multidisc.json").read_text())
     release["title"] = "夜の音楽"
-    release["country"] = "JP"
+    release["country"] = "HK"
+    release["release-events"] = [
+        {"area": {"iso-3166-1-codes": [country]}} for country in ("HK", "JP")
+    ]
+    release["label-info"] = [{"label": None, "catalog-number": "FIXTURE-01"}]
     release["artist-credit"] = [
         {
             "name": "Various Artists",
@@ -1646,6 +1719,8 @@ def test_batch_album_lookup_acceptance_and_commit_keep_album_id(service):
         medium["tracks"] = medium["tracks"][:1]
         medium["track-count"] = 1
         track = medium["tracks"][0]
+        track["artist-credit"] = release["artist-credit"]
+        track["recording"]["artist-credit"] = release["artist-credit"]
         if index == 2:
             track["title"] = "別の曲"
         folder = service.root / "Compilation" / ("Disc " + str(index))
@@ -1659,6 +1734,7 @@ def test_batch_album_lookup_acceptance_and_commit_keep_album_id(service):
         media["album"] = release["title"]
         media["albumartist"] = "Various Artists"
         media["artist"] = ["Artist A" if index == 1 else "Artist B"]
+        media["composer"] = "Local Composer"
         media["tracknumber"] = "1"
         media["discnumber"] = str(index)
         media.save()
@@ -1675,17 +1751,27 @@ def test_batch_album_lookup_acceptance_and_commit_keep_album_id(service):
 from picarr.providers import Providers
 from picarr.__main__ import main
 release = {release!r}
+empty = release | {{'id': '90000000-0000-0000-0000-000000000002', 'media': []}}
 def musicbrainz(self, job, route, query):
     if route == '/release':
         if 'local release' in query['query'].lower():
             return {{'releases': []}}
-        return {{'releases': [release | {{'track-count': 2}}]}}
+        return {{'releases': [empty, release | {{'track-count': 2}}]}}
+    if route == '/release/' + empty['id']:
+        return empty
+    if route != '/release/' + release["id"]:
+        raise ValueError('Metadata provider temporarily unavailable (HTTP 503). Retry later.')
     return release
 Providers.musicbrainz = musicbrainz
 main()
 """
     )
     service.scan()
+    service.request(
+        "album-preferences",
+        "POST",
+        {"countries": ["US", "JP"], "formats": [], "statuses": []},
+    )
     albums = service.request("library/albums?all=1")["items"]
     good = next(album for album in albums if album["title"] == "夜の音楽")
     missing = next(album for album in albums if album["title"].startswith("A local"))
@@ -1703,6 +1789,54 @@ main()
     assert batch["progress"]["ready"] == batch["progress"]["attention"] == 1
     proposal = service.request("album-proposals/default/" + good["id"])
     assert proposal["data"]["summary"]["matched"] == 2
+    assert all(
+        "composer" not in change["patch"] for change in proposal["data"]["changes"]
+    )
+    assert proposal["data"]["release"]["catalogue"] == "FIXTURE-01"
+    assert proposal["data"]["release"]["country"] == "JP"
+    assert all(
+        change["patch"]["releasecountry"] == ["JP"]
+        for change in proposal["data"]["changes"]
+    )
+    matrix = service.request(
+        "edits/inspect", "POST", {"album": good["id"], "matrix": True}
+    )
+    assert len({tuple(file["original"]["title"]) for file in matrix["files"]}) == 2
+    assert all("draft" in file for file in matrix["files"])
+    route = "album-proposal-fields/default/" + good["id"]
+    edit = {"job": proposal["job"], "album_wide": True, "field": "genre"}
+    service.request(route, "POST", edit | {"action": "edit", "value": ["Soundtrack"]})
+    updated = service.request("album-proposals/default/" + good["id"])
+    assert all(
+        change["patch"]["genre"] == ["Soundtrack"]
+        for change in updated["data"]["changes"]
+    )
+    service.request(route, "POST", edit | {"action": "ignore"})
+    from picarr.providers import RELEASE_INCLUDES
+    from picarr.store import dump
+
+    cached_route = "cached-release-tracks/" + release["id"]
+    assert service.request(cached_route) == {"tracks": None}
+    with sqlite3.connect(service.home / "state" / "picarr.sqlite3") as db:
+        db.execute(
+            "INSERT INTO provider_cache VALUES (?, ?, ?)",
+            (
+                dump(["/release/" + release["id"], {"inc": RELEASE_INCLUDES}]),
+                dump(release),
+                time.time() + 60,
+            ),
+        )
+    compared = service.request(cached_route)["tracks"]
+    assert len(compared) == 2
+    assert compared[0]["tags"]["releasecountry"] == ["JP"]
+    assert compared[1]["tags"]["title"] == ["別の曲"]
+    outage = service.job(
+        "album-workspaces/default/lookup",
+        {"albums": [missing["id"]], "release": "90000000-0000-0000-0000-000000000001"},
+    )
+    assert outage["state"] == "partial"
+    failure = service.request("album-proposals/default/" + missing["id"])
+    assert "HTTP 503" in failure["data"]["reasons"][0]
     protected = next(
         change for change in proposal["data"]["changes"] if change["id"] == row["id"]
     )
@@ -1720,6 +1854,68 @@ main()
     assert result["state"] == "done", result
     after = service.request("library/files?all=1&album=" + good["id"])["items"]
     assert {item["id"] for item in after} == {item["id"] for item in files}
+
+
+def test_lookup_splits_verified_editions_in_one_folder_and_rescan_keeps_them(service):
+    release = json.loads((FIXTURES / "ws_data" / "release_multidisc.json").read_text())
+    release["media"] = release["media"][:1]
+    medium = release["media"][0]
+    medium["tracks"] = medium["tracks"][:1]
+    medium["track-count"] = 1
+    second = copy.deepcopy(release)
+    second["id"] = "90000000-0000-0000-0000-000000000001"
+    second["media"][0]["tracks"][0]["id"] = "90000000-0000-0000-0000-000000000002"
+    fixture = service.root / "日本語-test.flac"
+    folder = service.root / "Shared edition folder"
+    folder.mkdir()
+    for index, edition in enumerate((release, second)):
+        path = folder / f"{index}.flac"
+        shutil.copyfile(fixture, path)
+        media = FLAC(path)
+        track = edition["media"][0]["tracks"][0]
+        media["album"] = edition["title"]
+        media["title"] = track["title"]
+        media["musicbrainz_albumid"] = edition["id"]
+        media["musicbrainz_trackid"] = track["id"]
+        media["musicbrainz_recordingid"] = track["recording"]["id"]
+        media.save()
+    service.stop()
+    service.start(
+        bootstrap=f"""
+from picarr.providers import Providers
+from picarr.__main__ import main
+releases = {{{release["id"]!r}: {release!r}, {second["id"]!r}: {second!r}}}
+def musicbrainz(self, job, route, query):
+    if route == '/release':
+        return {{'releases': list(releases.values())}}
+    return releases[route.split('/')[-1]]
+Providers.musicbrainz = musicbrainz
+Providers.front_cover_reference = lambda *args: None
+main()
+"""
+    )
+    service.scan()
+    previous = next(
+        album
+        for album in service.request("library/albums?all=1")["items"]
+        if album["count"] == 2
+    )
+    batch = service.job("album-workspaces/default/lookup", {"albums": [previous["id"]]})
+    assert batch["progress"]["processed"] == 2, batch
+    workspace = service.request("album-workspaces/default")["items"]
+    assert len(workspace) == 2 and all(album["count"] == 1 for album in workspace)
+    assert previous["id"] in {album["id"] for album in workspace}
+    assert {
+        service.request("album-proposals/default/" + album["id"])["data"]["release"][
+            "id"
+        ]
+        for album in workspace
+    } == {release["id"], second["id"]}
+    service.job("scans", {"roots": ["test"], "force": True})
+    rescanned = service.request("album-workspaces/default")["items"]
+    assert {album["id"]: album["count"] for album in rescanned} == {
+        album["id"]: 1 for album in workspace
+    }
 
 
 def test_one_lookup_and_commit_for_one_hundred_albums(service):
@@ -1740,6 +1936,8 @@ def test_one_lookup_and_commit_for_one_hundred_albums(service):
     medium["tracks"] = medium["tracks"][:1]
     medium["track-count"] = 1
     match = medium["tracks"][0]
+    match["artist-credit"] = release["artist-credit"]
+    match["recording"]["artist-credit"] = release["artist-credit"]
     fixture = service.root / "日本語-test.flac"
     for index in range(100):
         folder = service.root / f"Copy {index:03d}"
@@ -1752,7 +1950,9 @@ def test_one_lookup_and_commit_for_one_hundred_albums(service):
         audio["title"] = match["title"]
         audio["album"] = release["title"]
         audio["albumartist"] = release["artist-credit"][0]["name"]
-        audio["artist"] = release["artist-credit"][0]["name"]
+        audio["artist"] = (
+            release["artist-credit"][0]["name"] if index else "Guest artist"
+        )
         audio["tracknumber"] = "1"
         audio["discnumber"] = "1"
         audio.save()
@@ -1776,16 +1976,64 @@ main()
     assert len(albums) == 100
     selection = {"albums": albums}
     batch = service.job("album-workspaces/default/lookup", selection)
-    assert batch["progress"]["ready"] == 100
-    assert len(service.request("album-workspaces/default")["items"]) == 100
-    assert (
-        len(
-            service.request("album-workspaces/default/accept", "POST", selection)[
-                "accepted"
-            ]
-        )
-        == 100
+    assert batch["progress"]["accepted"] == 99, batch
+    assert batch["progress"]["ready"] == 1
+    workspace = service.request("album-workspaces/default")["items"]
+    assert len(workspace) == 100
+    draft = next(item for item in workspace if item["state"] == "ready")
+    draft_album = next(
+        item
+        for item in service.request("library/albums?all=1&status=modified")["items"]
+        if item["id"] == draft["id"]
     )
+    assert draft_album["match_draft"] and draft_album["drafts"] == 0
+    drafts = service.request("library/albums?all=1&status=modified")["items"]
+    assert {item["id"] for item in drafts} == {draft["id"]}
+    accepted_albums = service.request("library/albums?all=1&status=accepted")["items"]
+    assert len(accepted_albums) == 99 and all(
+        item["match_accepted"] for item in accepted_albums
+    )
+    assert all(item["musicbrainz_diff"] for item in accepted_albums)
+    assert draft_album["musicbrainz_diff"]
+    assert all(item["musicbrainz_diff"] and item["tag_diff"] for item in workspace)
+    accepted = next(item for item in workspace if item["state"] == "accepted")
+    policy = {"albums": [accepted["id"]], "local_only": True}
+    service.request("album-workspaces/default/policy", "POST", policy)
+    local_workspace = next(
+        item
+        for item in service.request("album-workspaces/default")["items"]
+        if item["id"] == accepted["id"]
+    )
+    assert local_workspace["local_only"]
+    assert not local_workspace["tag_diff"] and not local_workspace["musicbrainz_diff"]
+    local_library = next(
+        item
+        for item in service.request("library/albums?all=1")["items"]
+        if item["id"] == accepted["id"]
+    )
+    assert not local_library["musicbrainz_diff"]
+    local_audit = service.job(
+        "album-workspaces/default/operation",
+        {"albums": [accepted["id"]], "operation": "audit"},
+    )
+    assert local_audit["state"] == "partial"
+    assert "managed locally" in json.dumps(local_audit["progress"])
+    service.request(
+        "album-workspaces/default/policy", "POST", policy | {"local_only": False}
+    )
+    # Represent a previously saved proposal from before the exact-match policy.
+    service.stop()
+    with sqlite3.connect(service.home / "state" / "picarr.sqlite3") as db:
+        db.execute(
+            "UPDATE album_proposals SET data=json_set(data,'$.summary.compatibility',1) "
+            "WHERE workspace='default' AND album=?",
+            (draft["id"],),
+        )
+    service.start()
+    assert (
+        service.request("album-proposals/default/" + draft["id"])["state"] == "accepted"
+    )
+    assert not service.request("library/albums?all=1&status=modified")["items"]
     plan = service.request("changes/preview", "POST", selection)
     assert len(plan["changes"]) == 100
     result = service.job(
@@ -1793,6 +2041,10 @@ main()
     )
     assert result["state"] == "done", result
     assert result["progress"]["written"] == 100
+    after = service.request("library/albums?all=1&status=accepted")["items"]
+    assert len(after) == 100 and not any(item["musicbrainz_diff"] for item in after)
+    after_workspace = service.request("album-workspaces/default")["items"]
+    assert not any(item["tag_diff"] for item in after_workspace)
 
 
 def test_local_album_batch_scripts_and_rollback(service):
@@ -1843,3 +2095,131 @@ def test_local_album_batch_scripts_and_rollback(service):
     )
     assert reverse["state"] == "done", reverse
     assert FLAC(path)["title"] == ["Original title"]
+
+
+def test_release_id_cover_audit_uses_preferred_resolution(service):
+    from PyQt6.QtGui import QImage
+
+    release_id = "90000000-0000-0000-0000-000000000001"
+    image = QImage(800, 800, QImage.Format.Format_RGB32)
+    image.fill(0xFFFF0020)
+    artwork = service.home / "front.png"
+    assert image.save(str(artwork), "PNG")
+    path = service.root / "日本語-test.flac"
+    media = FLAC(path)
+    media["album"] = "Artwork audit"
+    media["musicbrainz_albumid"] = release_id
+    media.clear_pictures()
+    picture = Picture()
+    picture.type = 3
+    picture.mime = "image/png"
+    picture.width = picture.height = 800
+    picture.data = artwork.read_bytes()
+    media.add_picture(picture)
+    media.save()
+    service.stop()
+    service.start(
+        bootstrap=f"""
+import os
+from pathlib import Path
+from picarr import cover_archive
+from picarr.providers import Providers
+from picarr.__main__ import main
+os.environ['PICARR_CONTACT'] = 'fixture@example.test'
+Providers.musicbrainz = lambda self,job,route,query: {{'id': {release_id!r}}}
+def manifest(release, contact, resolution='500'):
+    assert resolution == '250', resolution
+    return [{{'url':'https://coverartarchive.org/fixture', 'label':'Front', 'front':True}}]
+cover_archive.manifest = manifest
+cover_archive.fetch = lambda *args: Path({str(artwork)!r}).read_bytes()
+main()
+"""
+    )
+    service.scan()
+    service.request("settings", "POST", {"cover_resolution": "240"}, status=400)
+    saved = service.request("settings", "POST", {"cover_resolution": "250"})
+    assert saved["preferences"]["cover_resolution"] == "250"
+    assert service.request("settings")["preferences"]["cover_resolution"] == "250"
+    album = next(
+        item
+        for item in service.request("library/albums?all=1")["items"]
+        if item["title"] == "Artwork audit"
+    )
+    job = service.job(
+        "album-workspaces/default/operation",
+        {"albums": [album["id"]], "operation": "audit"},
+    )
+    assert job["state"] == "done", job
+    audit = service.request("album-audits/default/" + album["id"])["audit"]
+    assert audit["release_ids"]["expected"] == release_id
+    assert audit["release_ids"]["counts"] == {"verified": 1}
+    assert audit["covers"]["counts"] == {"similar": 1}
+    digest = audit["covers"]["reference"]
+    staged_image = QImage(
+        str(service.home / "state" / "artwork" / "uploads" / (digest + ".jpg"))
+    )
+    assert staged_image.width() == 250
+    files = service.request("library/files?all=1&album=" + album["id"])["items"]
+    assert not files[0]["dirty"]
+
+
+def test_album_mapping_accepts_multiple_files_with_the_same_verified_release_track():
+    from picarr.album_match import compare_album
+
+    release = {"id": "release", "title": "Album", "artist": "Artist"}
+    track = {
+        "tags": {
+            "title": ["Song"],
+            "musicbrainz_trackid": ["track"],
+            "musicbrainz_recordingid": ["recording"],
+            "tracknumber": ["1"],
+        },
+        "duration": 180_000,
+    }
+    local = {
+        "tags": track["tags"]
+        | {
+            "musicbrainz_albumid": ["release"],
+            "album": ["Album"],
+            "albumartist": ["Artist"],
+        },
+        "duration": 180_000,
+    }
+    duplicate = local | {"duration": 180_010}
+    result = compare_album([local, duplicate], release, [track], {})
+    assert [item["release_track"] for item in result["mapping"]] == [0, 0]
+    assert result["missing"] == result["unmatched"] == 0
+    assert result["additional_copies"] == 1
+    assert result["compatibility"] == 1
+    incomplete = compare_album(
+        [local, duplicate],
+        release,
+        [
+            track,
+            track
+            | {
+                "tags": track["tags"] | {"musicbrainz_trackid": ["track-two"]},
+            },
+        ],
+        {},
+    )
+    assert incomplete["missing"] == 1
+    assert incomplete["compatibility"] < 1
+    without_track_id = local | {
+        "tags": {
+            key: v for key, v in local["tags"].items() if key != "musicbrainz_trackid"
+        }
+    }
+    unresolved = compare_album(
+        [local, without_track_id, without_track_id],
+        release,
+        [
+            track,
+            track
+            | {
+                "tags": track["tags"] | {"musicbrainz_trackid": ["track-two"]},
+            },
+        ],
+        {},
+    )
+    assert unresolved["unmatched"] == 1

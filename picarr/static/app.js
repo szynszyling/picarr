@@ -69,6 +69,11 @@
     }
 
     // =========================================================================
+    function defaultLibraryView() {
+      const saved = localStorage.getItem('picarr-library-view');
+      return ['albums','artists','tracks','folders'].includes(saved) ? saved : 'albums';
+    }
+
     const state = {
       theme: localStorage.getItem('picarr-theme') || 'dark', // 'system' | 'light' | 'dark'
       connection: 'connected', // 'connected' | 'connecting' | 'offline' | 'unreachable'
@@ -80,7 +85,7 @@
       toasts: [],
 
       // Library
-      libMode: 'albums', // 'albums' | 'artists' | 'tracks'
+      libMode: defaultLibraryView(), // 'albums' | 'artists' | 'tracks'
       libSearch: '',
       libSort: 'title', // 'title' | 'artist'
       libFilter: 'all', // 'all' | 'drafts' | 'unmatched' | 'readerrors' | 'offline'
@@ -112,7 +117,6 @@
       editorShowConflict: true,
 
       // Bulk Editor
-      bulkScope: 'workspace', // 'workspace' | 'album'
       bulkTagInput: 'GENRE',
       bulkInspected: false,
       bulkReplaceText: '',
@@ -287,18 +291,24 @@
     // Albums grouped under collapsible artists, built for 500+ albums
     const openArtists = new Set();
     const esc = v => String(v ?? '').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');
+    function musicBrainzDifferenceStar(album) {
+      return !album.local_only && album.musicbrainz_diff
+        ? '<span role="img" aria-label="Indexed tags or covers differ from the MusicBrainz proposal" title="Indexed tags or covers differ from the MusicBrainz proposal" class="musicbrainz-difference-star">★</span>'
+        : '';
+    }
+
     function albumGroups() {
       const groups = new Map();
-      const add = (artist, album, cover, n, id, drafts) => {
+      const add = (artist, album, cover, n, id, drafts, matchDraft, accepted, musicbrainz_diff) => {
         if (!groups.has(artist)) groups.set(artist, []);
-        groups.get(artist).push([album, {cover, count:n, id, drafts}]);
+        groups.get(artist).push([album, {cover, count:n, id, drafts, matchDraft, accepted, musicbrainz_diff}]);
       };
-      liveAlbums.forEach(a => add(a.artist, a.title, a.art ? [a.art] : null, a.count, a.id, a.drafts));
+      liveAlbums.forEach(a => add(a.artist, a.title, a.art ? [a.art] : null, a.count, a.id, a.drafts, a.match_draft, a.match_accepted, a.musicbrainz_diff));
       return [...groups].sort((a, b) => a[0].localeCompare(b[0]));
     }
     function renderAlbumsByArtist() {
       const groups = albumGroups(), total = groups.reduce((n, g) => n + g[1].length, 0);
-      const searching = Boolean(state.libSearch.trim());
+      const searching = Boolean(state.libSearch.trim()) || ['drafts','accepted'].includes(state.libFilter);
       return `
         <div class="flex items-center justify-between text-xs text-slate-500">
           <span>${groups.length} artists, ${total} albums</span>
@@ -327,9 +337,9 @@
                 <button data-album="${esc(name)}" data-album-id="${esc(a.id)}" data-album-count="${a.count}" ${listen("click", function(event) { openAlbum(this) })} class="w-full flex items-center h-[52px] overflow-hidden text-left bg-slate-50 dark:bg-slate-950 border-t border-slate-200 dark:border-slate-800">
                   ${a.cover ? makeCover(a.cover[0], a.cover[1], a.cover[2], 'w-[48px] h-[48px]') : makeCover(null, '', '', 'w-[48px] h-[48px]')}
                   <div class="flex-1 min-w-0 px-2">
-                    <div class="text-xs font-semibold truncate !leading-4">${esc(name)}</div>
+                    <div class="text-xs font-semibold truncate !leading-4">${musicBrainzDifferenceStar(a)}${esc(name)}</div>
                     <div class="flex items-center gap-1 overflow-hidden whitespace-nowrap">
-                      <span class="min-w-0 truncate text-xs text-slate-500 dark:text-slate-400">${a.count} track${a.count === 1 ? '' : 's'}${a.drafts ? ' · '+a.drafts+' draft'+(a.drafts===1?'':'s') : ''}</span>
+                      <span class="min-w-0 truncate text-xs text-slate-500 dark:text-slate-400">${a.count} track${a.count === 1 ? '' : 's'}${a.drafts ? ' · '+a.drafts+' draft'+(a.drafts===1?'':'s') : ''}${a.matchDraft?' · Match draft':''}${a.accepted?' · Accepted':''}</span>
                     </div>
                   </div>
                   <span class="w-10 self-stretch flex items-center justify-center shrink-0 text-slate-400 border-l border-slate-200 dark:border-slate-800">${icons.chevronRight}</span>
@@ -374,8 +384,8 @@
     }
     function openAlbum(el) {
       
-      state.libScope = { type: 'album', name: el.dataset.album, id: el.dataset.albumId, count: Number(el.dataset.albumCount), query: state.libSearch };
-      state.libSearch = ''; state.libSelected.clear(); refresh();
+      state.libScope = { type: 'album', name: el.dataset.album, id: el.dataset.albumId, count: Number(el.dataset.albumCount), query: state.libSearch, filter: state.libFilter };
+      state.libSearch = ''; state.libFilter = 'all'; state.libSelected.clear(); refresh();
     }
     function toggleAllArtists(list = '#album-list') {
       const remembered = list === '#track-list' ? openTrackArtists : openArtists;
@@ -501,7 +511,7 @@
             <!-- Browse Mode Segmented Control -->
             <div class="grid grid-cols-4 p-1 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold">
               ${['albums', 'artists', 'tracks', 'folders'].map(m => `
-                <button aria-pressed="${state.libMode===m}" ${listen("click", async function(event) { state.libMode=m; state.libScope=null; if(m!=='tracks') state.libFilter='all'; await refresh() })} class="py-2 rounded-lg capitalize transition ${state.libMode===m ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm' : 'text-slate-500 dark:text-slate-400'}">${m}</button>
+                <button aria-pressed="${state.libMode===m}" ${listen("click", async function(event) { state.libMode=m; state.libScope=null; if(m!=='tracks' || state.libFilter==='accepted') state.libFilter='all'; await refresh() })} class="py-2 rounded-lg capitalize transition ${state.libMode===m ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm' : 'text-slate-500 dark:text-slate-400'}">${m}</button>
               `).join('')}
             </div>
 
@@ -510,6 +520,7 @@
               ${[
                 ['all', 'All'],
                 ['drafts', 'Drafts'],
+                ...(state.libMode==='albums' && !state.libScope ? [['accepted','Accepted']] : []),
                 ['unmatched', 'Unmatched'],
                 ['readerrors', 'Errors'],
                 ['offline', 'Offline'],
@@ -528,9 +539,9 @@
             <div class="px-4 py-2.5 bg-indigo-50 dark:bg-indigo-950/50 border-b border-indigo-200/70 dark:border-indigo-900 shrink-0 animate-fade-in">
               <div class="flex items-center justify-between gap-2">
                 <div class="flex items-center gap-2 min-w-0">
-                  <button ${listen("click", async function(event) { state.libSearch=state.libScope?.query || ''; state.libScope=null; state.libMode='albums'; state.libSelected.clear(); await refresh() })} class="p-1.5 -ml-1.5 rounded-lg hover:bg-indigo-100 dark:hover:bg-indigo-900 text-indigo-700 dark:text-indigo-300" aria-label="Back to parent view">${icons.arrowLeft}</button>
+                  <button ${listen("click", async function(event) { state.libSearch=state.libScope?.query || ''; state.libFilter=state.libScope?.filter || 'all'; state.libScope=null; state.libMode='albums'; state.libSelected.clear(); await refresh() })} class="p-1.5 -ml-1.5 rounded-lg hover:bg-indigo-100 dark:hover:bg-indigo-900 text-indigo-700 dark:text-indigo-300" aria-label="Back to parent view">${icons.arrowLeft}</button>
                   <div class="min-w-0">
-                    <div class="text-xs font-semibold text-indigo-900 dark:text-indigo-100 truncate">${esc(state.libScope.name)}</div>
+                    <div class="text-xs font-semibold text-indigo-900 dark:text-indigo-100 truncate">${musicBrainzDifferenceStar(workspaceAlbums.find(album=>album.id===state.libScope.id) || {})}${esc(state.libScope.name)}</div>
                     <div class="text-[11px] text-indigo-700/80 dark:text-indigo-300/80">${state.libScope.type==='album' ? 'All tracks in this release' : 'Tracks by this artist'}</div>
                   </div>
                 </div>
@@ -538,11 +549,13 @@
               </div>
               ${state.libScope.type==='album' ? `
                 <div class="grid grid-cols-2 gap-2 mt-2.5">
-                  <button ${listen("click", function(event) { state.bulkScope='album'; openBulk() })} class="px-3 py-2 rounded-xl bg-white dark:bg-slate-800 border border-indigo-200 dark:border-indigo-800 text-xs font-semibold text-indigo-700 dark:text-indigo-300 flex items-center justify-center gap-1.5">${icons.edit} Edit whole album</button>
-                  <button ${listen("click", async () => lookupAlbums([state.libScope.id]))} class="px-3 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold">Lookup album</button>
-                  ${workspaceAlbums.some(album=>album.id===state.libScope.id && ['ready','attention','accepted'].includes(album.state))
+                  <button ${listen("click", function(event) { return openBulk(state.libScope.id) })} class="px-3 py-2 rounded-xl bg-white dark:bg-slate-800 border border-indigo-200 dark:border-indigo-800 text-xs font-semibold text-indigo-700 dark:text-indigo-300 flex items-center justify-center gap-1.5">${icons.edit} Edit whole album</button>
+                  ${!workspaceAlbums.some(album=>album.id===state.libScope.id && album.local_only) ? albumButton('Lookup album', () => lookupAlbums([state.libScope.id]),true) : ''}
+                  ${workspaceAlbums.some(album=>album.id===state.libScope.id && !album.local_only && ['ready','attention','accepted'].includes(album.state))
                     ? albumButton('View album match', () => openAlbumProposal(state.libScope.id),true) : ''}
                   ${albumButton('Album actions', () => openAlbumOperation([state.libScope.id]))}
+                  ${!workspaceAlbums.some(album=>album.id===state.libScope.id && album.local_only) ? albumButton('Check release ID and cover', () => openAlbumOperation([state.libScope.id],'audit')) : ''}
+
                   ${albumButton(workspaceAlbums.find(album=>album.id===state.libScope.id)?.local_only?'Enable lookup':'Manage locally', async () => {
                     const album=workspaceAlbums.find(item=>item.id===state.libScope.id);
                     await albumAction('add',[state.libScope.id]);
@@ -589,7 +602,7 @@
     const workspaceAlbumFiles = new Map();
     let workspaceAlbums = [];
     let workspaceTracksMode = false;
-    let albumExceptionsOnly = false;
+    let workspaceAlbumFilter = 'differing';
     let reviewedAlbum, albumOperation, albumPreferences = {}, albumScriptPresets = [];
 
     function albumEndpoint(action) {
@@ -613,8 +626,8 @@
       if (album.local_only) return 'Locally managed';
       if (album.state === 'attention') return 'Needs attention';
       if (album.state === 'queued') return 'Lookup queued';
-      if (album.drafts) return album.drafts + ' track drafts';
-      return {ready:'Match ready',accepted:'Matched'}[album.state] || 'Unmatched';
+      if (album.drafts) return (album.state === 'accepted' ? 'Accepted · ' : '') + album.drafts + ' track drafts';
+      return {ready:'Match draft',accepted:'Accepted'}[album.state] || 'Unmatched';
     }
 
     function albumButton(label, callback, primary = false) {
@@ -635,7 +648,7 @@
         const open = state.view === 'library' && state.libScope?.id === albums[0] && albums.length === 1;
         if (open && (!state.modal || state.modal === 'album-proposal')) await openAlbumProposal(albums[0]);
         else if (state.view === 'workspace' && !state.modal) await refresh();
-        showToast(`${response.progress.ready || 0} ready · ${response.progress.attention || 0} need attention`);
+        showToast(`${response.progress.accepted || 0} accepted · ${response.progress.ready || 0} match drafts · ${response.progress.attention || 0} need attention`);
       } catch (error) {
         showToast(error.message);
       }
@@ -679,12 +692,16 @@
     }
 
     async function openAlbumProposal(id) {
-      const result = await api('album-proposals/' + encodeURIComponent(state.activeWsId) + '/' + id);
-      reviewedAlbum = {id,...result};
+      const [result, matrix] = await Promise.all([
+        api('album-proposals/' + encodeURIComponent(state.activeWsId) + '/' + id),
+        api('edits/inspect','POST',{album:id,matrix:true})
+      ]);
+      reviewedAlbum = {id,...result,matrix};
+      albumTagComparison = null;
       state.modal = 'album-proposal';
       render();
       const release = result.data.release;
-      if (release?.has_cover && !proposalCovers.has(release.id)) {
+      if (release?.has_cover && !result.data.audit?.covers && !proposalCovers.has(release.id)) {
         proposalCovers.set(release.id,null);
         previewAlbumCover(release.id).catch(() => proposalCovers.delete(release.id));
       }
@@ -692,7 +709,7 @@
 
     async function updateProposalField(change, field, action, fieldValue) {
       await api('album-proposal-fields/' + encodeURIComponent(state.activeWsId) + '/' + reviewedAlbum.id, 'POST', {
-        job:reviewedAlbum.job,file:change.id,field,action,...(action==='edit'?{value:lines(fieldValue).length?lines(fieldValue):null}:{})
+        job:reviewedAlbum.job,...(change ? {file:change.id} : {album_wide:true}),field,action,...(action==='edit'?{value:lines(fieldValue).length?lines(fieldValue):null}:{})
       });
       await openAlbumProposal(reviewedAlbum.id);
     }
@@ -713,10 +730,49 @@
       render();
     }
 
+    async function setAlbumLocalManagement(albums, localOnly) {
+      await albumAction('policy', albums, {local_only:localOnly});
+      await refresh();
+      const label = albums.length === 1 ? 'Album' : albums.length + ' albums';
+      if (localOnly) {
+        showToast(label + ' marked locally managed.', 'View albums', () => {
+          workspaceAlbumFilter = 'local';
+          render();
+        });
+      } else {
+        showToast('Lookup enabled for ' + label.toLowerCase() + '.');
+      }
+    }
+
+    function workspaceTool(label, icon, action) {
+      return `<button type="button" class="workspace-tool" ${listen("click", async () => action())}>
+        ${icon ? picardActionIcon(icon) : '<span aria-hidden="true" class="workspace-more-icon">⋯</span>'}
+        <span>${esc(label)}</span>
+      </button>`;
+    }
+
     function renderAlbumWorkspace() {
-      const selected = selectedWorkspaceAlbums();
-      const waiting = workspaceAlbums.filter(album => album.state === 'attention');
-      const visible = albumExceptionsOnly ? waiting : workspaceAlbums;
+      const lists = {
+        differing: workspaceAlbums.filter(album => album.tag_diff && !album.local_only),
+        attention: workspaceAlbums.filter(album => album.state === 'attention' && !album.local_only),
+        local: workspaceAlbums.filter(album => album.local_only),
+      };
+      const visible = lists[workspaceAlbumFilter];
+      const selectedAlbums = visible.filter(album => album.selected);
+      const selected = selectedAlbums.map(album => album.id);
+      const lookupEnabled = selectedAlbums.filter(album => !album.local_only).map(album => album.id);
+      const locallyManaged = selectedAlbums.filter(album => album.local_only).map(album => album.id);
+      const emptyMessage = {
+        differing: 'No albums have differing tags',
+        attention: 'No albums need attention',
+        local: 'No locally managed albums in this workspace',
+      }[workspaceAlbumFilter];
+      const tabs = [
+        ['differing', 'Differing tags'],
+        ['attention', 'Needs attention ('+lists.attention.length+')'],
+        ['local', 'Locally managed'],
+      ];
+
       return `
         <div class="flex-1 flex flex-col min-h-0">
           <div class="px-4 py-3 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 space-y-2 shrink-0">
@@ -728,9 +784,9 @@
               <button title="Import & Export" ${listen("click", () => { state.modal='ws-menu'; render(); })} class="px-3 bg-slate-100 dark:bg-slate-800">${icons.moreVertical}</button>
             </div>
             <div class="flex flex-wrap gap-2">
-              ${albumButton('All albums', () => { albumExceptionsOnly=false; render(); }, !albumExceptionsOnly)}
-              ${albumButton('Needs attention ('+waiting.length+')', () => { albumExceptionsOnly=true; render(); }, albumExceptionsOnly)}
-              ${albumButton('Tracks', () => { workspaceTracksMode=true; return refresh(); })}
+              ${tabs.map(([filter,label]) => `<button type="button" aria-pressed="${workspaceAlbumFilter===filter}"
+                ${listen("click", () => { workspaceAlbumFilter=filter; render(); })}
+                class="px-3 py-2 rounded-xl text-xs font-semibold ${workspaceAlbumFilter===filter?'bg-indigo-600 text-white':'bg-slate-100 dark:bg-slate-700'}">${esc(label)}</button>`).join('')}
             </div>
           </div>
           <div class="flex-1 min-h-0 overflow-y-auto px-4 py-3 space-y-2">
@@ -739,44 +795,49 @@
                 <div class="flex items-center gap-2 p-2">
                   ${makeCover(album.art,'','','w-10 h-10')}
                   <button ${listen("click", async () => toggleWorkspaceAlbum(album.id))} aria-expanded="${expandedWorkspaceAlbums.has(album.id)}" class="flex-1 min-w-0 text-left">
-                    <div class="text-sm font-bold truncate">${esc(album.title)}</div>
+                    <div class="text-sm font-bold truncate">${musicBrainzDifferenceStar(album)}${esc(album.title)}</div>
                     <div class="text-[11px] text-slate-500 truncate">${esc(album.artist)} · ${album.count} tracks · ${albumStatus(album)}</div>
                   </button>
                   <input type="checkbox" aria-label="Select album ${esc(album.title)}" ${album.selected?'checked':''} ${listen("change", async function() { await selectWorkspaceAlbums([album.id],this.checked); })}>
                 </div>
                 ${expandedWorkspaceAlbums.has(album.id) ? `
-                  <div class="flex flex-wrap gap-2 px-2 pb-2">
-                    ${albumButton('Edit album', () => openManagedAlbum(album))}
-                    ${album.state === 'attention' || album.state === 'ready' || album.state === 'accepted'
-                      ? albumButton(album.state==='attention'?'Resolve match':'Review match', () => openAlbumProposal(album.id), true)
-                      : album.local_only ? albumButton('Run scripts', () => openAlbumOperation([album.id],'scripts'))
-                      : albumButton('Lookup', () => lookupAlbums([album.id]), true)}
-                    ${album.drafts ? albumButton('Review changes', () => reviewAlbums([album.id])) : ''}
-                    ${albumButton(album.local_only?'Enable lookup':'Manage locally', async () => {
-                      await albumAction('policy',[album.id],{local_only:!album.local_only});
-                      await refresh();
-                    })}
+                  <div class="workspace-toolbar px-2 pb-2" role="group" aria-label="Album actions for ${esc(album.title)}">
+                    ${workspaceTool('Edit album','picard-edit-tags', () => openManagedAlbum(album))}
+                    ${album.local_only ? workspaceTool('Run scripts','picard-auto-tag', () => openAlbumOperation([album.id],'scripts'))
+                      : ['attention','ready','accepted'].includes(album.state)
+                        ? workspaceTool(album.state==='attention'?'Resolve match':'Review match','media-optical', () => openAlbumProposal(album.id))
+                        : workspaceTool('Lookup','picard-auto-tag', () => lookupAlbums([album.id]))}
+                    ${album.drafts ? workspaceTool('Review changes','document-save', () => reviewAlbums([album.id])) : ''}
+                    ${workspaceTool(album.local_only?'Enable lookup':'Manage locally',
+                      album.local_only?'picard-auto-tag':'folder', () => setAlbumLocalManagement([album.id],!album.local_only))}
                   </div>
                   ${(workspaceAlbumFiles.get(album.id) || []).map(file=>trackRow(file, state.libSelected.has(file.id), 'toggleLibSelect')).join('')}
                 ` : ''}
               </section>`).join('') : `
                 <div class="py-12 text-center space-y-2">
-                  <p class="text-sm font-semibold">${albumExceptionsOnly?'No albums need attention':'No albums in this workspace'}</p>
-                  ${albumExceptionsOnly?'':albumButton('Browse Albums', () => navigate('library'), true)}
+                  <p class="text-sm font-semibold">${emptyMessage}</p>
+                  ${workspaceAlbums.length?'':albumButton('Browse Albums', () => navigate('library'), true)}
                 </div>`}
           </div>
-          ${workspaceAlbums.length ? `
+          ${visible.length ? `
             <div class="shrink-0 p-2 border-t border-slate-700 bg-slate-900 dark:bg-slate-800 space-y-2">
               <div class="flex items-center gap-2 text-xs">
-                <strong class="flex-1">${selected.length} albums selected</strong>
+                <strong class="flex-1">${selected.length} album${selected.length===1?'':'s'} selected</strong>
                 ${albumButton('Select all', () => selectWorkspaceAlbums(visible.map(album=>album.id),true))}
                 ${selected.length?albumButton('Clear', () => selectWorkspaceAlbums(selected,false)):''}
               </div>
-              ${selected.length ? `<div class="flex flex-wrap gap-2">
-                ${albumButton('Lookup', () => lookupAlbums(selected), true)}
-                ${albumButton('Review selected', () => openBatchAlbumReview(selected))}
-                ${albumButton('Album actions', () => openAlbumOperation(selected))}
-                ${albumButton('Review rollback', () => reviewAlbumRollback(selected))}
+              ${selected.length ? `<div class="workspace-toolbar" role="group" aria-label="Selected album actions">
+                ${lookupEnabled.length
+                  ? workspaceTool('Lookup','picard-auto-tag', () => lookupAlbums(lookupEnabled))
+                  : workspaceTool('Edit','picard-edit-tags', () => {
+                    if (locallyManaged.length===1) return openBulk(locallyManaged[0]);
+                    openAlbumOperation(locallyManaged, null, true);
+                  })}
+                ${lookupEnabled.length
+                  ? workspaceTool('Scan','picard-analyze', () => openAlbumOperation(lookupEnabled,'identify'))
+                  : workspaceTool('Enable lookup','picard-auto-tag', () => setAlbumLocalManagement(locallyManaged,false))}
+                ${workspaceTool('Review','document-save', () => openBatchAlbumReview(selected))}
+                ${workspaceTool('More',null, () => openAlbumOperation(selected))}
               </div>` : ''}
             </div>` : ''}
         </div>`;
@@ -796,7 +857,7 @@
       const exceptions = entries.filter(album=>album.state==='attention');
       return `
         <div class="space-y-3">
-          <p class="text-xs">${ready.length} matches ready · ${drafts.length} albums with drafts · ${exceptions.length} need attention</p>
+          <p class="text-xs">${ready.length} match drafts · ${drafts.length} albums with drafts · ${exceptions.length} need attention</p>
           ${entries.map(album=>`<div class="flex items-center gap-2 text-xs border-b border-slate-700 py-2">
             <div class="flex-1"><strong>${esc(album.title)}</strong><div>${esc(album.artist)} · ${albumStatus(album)}</div></div>
             ${album.state==='ready'||album.state==='attention'?albumButton('Inspect',()=>openAlbumProposal(album.id)):''}
@@ -823,8 +884,163 @@
       render();
     }
 
+    function renderReleaseAudit(audit) {
+      if (!audit) return '';
+      const release = audit.release_ids;
+      const covers = audit.covers;
+      const labels = {verified:'verified',missing:'missing',different:'different',invalid:'invalid',
+        conflicting:'conflicting',unverified:'unverified',similar:'similar'};
+      const summary = groups => Object.entries(groups).map(([key,count])=>count+' '+(labels[key] || key)).join(' · ');
+      return `<details class="p-2 border border-slate-700 rounded-xl" open>
+        <summary class="font-semibold">Release ID and cover check</summary>
+        ${release.expected ? `<p class="break-all">Release ID: ${esc(release.expected)}</p>` : ''}
+        <p>Embedded IDs: ${esc(summary(release.counts))}</p>
+        ${covers ? `<p>Front covers: ${esc(summary(covers.counts))}</p>` : ''}
+        ${covers?.notice ? `<p>${esc(covers.notice)}</p>` : ''}
+        ${covers?.reference ? makeCover(covers.reference,'','','w-16 h-16') : ''}
+        <details><summary>Files checked</summary>
+          ${release.files.map((file,index)=>`<div class="py-1 border-b border-slate-700 break-all">
+            ${esc(file.path)} · ID ${esc(file.state)}${covers?.files[index] ? ' · cover '+esc(covers.files[index].state):''}
+            ${file.ids.length ? `<div>${esc(file.ids.join(' · '))}</div>` : ''}
+          </div>`).join('')}
+        </details>
+      </details>`;
+    }
+
+    let albumTagComparison;
+
+    async function compareAlbumEdition(album, edition) {
+      const comparison = {edition, loading:true};
+      albumTagComparison = comparison;
+      state.modal = 'album-tag-comparison';
+      render();
+      const active = () => state.modal === 'album-tag-comparison' && albumTagComparison === comparison;
+      try {
+        const [library, cached] = await Promise.all([
+          api('edits/inspect','POST',{album,matrix:true}),
+          api('cached-release-tracks/'+edition.id)
+        ]);
+        comparison.files = library.files;
+        comparison.fileId = comparison.files[0]?.id;
+        if (comparison.fileId) comparison.local = {tags:comparison.files[0].original};
+        comparison.tracks = cached.tracks;
+        if (!comparison.tracks) {
+          if (!active()) return;
+          const {job} = await api('matches','POST',{action:'release',mbid:edition.id});
+          comparison.waitingForProvider = true;
+          if (active()) render();
+          comparison.tracks = (await jobResult(job)).progress.tracks || [];
+        }
+        selectComparisonTrack(comparison);
+      } catch (error) {
+        comparison.error = error.message;
+      } finally {
+        comparison.loading = false;
+        if (active()) render();
+      }
+    }
+
+    function selectComparisonTrack(comparison) {
+      const mapped = reviewedAlbum.data.release?.id === comparison.edition.id
+        ? reviewedAlbum.data.changes?.find(change => change.id === comparison.fileId)?.release_track
+        : null;
+      const embedded = comparison.local?.tags?.musicbrainz_trackid?.[0];
+      const index = comparison.tracks.findIndex(track => track.track && (track.track === mapped || track.track === embedded));
+      comparison.trackIndex = index >= 0 ? index : comparison.tracks.length === 1 ? 0 : '';
+    }
+
+    function editionTagPreview(comparison) {
+      const proposed = {};
+      const currentEdition = reviewedAlbum.data.release?.id === comparison.edition.id;
+      const mappings = new Map(currentEdition
+        ? (reviewedAlbum.data.changes || []).map(change => [change.id,change.release_track])
+        : []);
+      for (const file of comparison.files) {
+        const trackId = mappings.get(file.id) || file.original.musicbrainz_trackid?.[0];
+        const recording = file.original.musicbrainz_recordingid?.[0];
+        const matches = comparison.tracks.filter(track => recording && track.recording === recording);
+        const track = comparison.tracks.find(track => trackId && track.track === trackId)
+          || (matches.length === 1 ? matches[0] : null);
+        if (!track) continue;
+        proposed[file.id] = Object.fromEntries(Object.entries(track.tags)
+          .filter(([,values]) => values?.some(value => value.trim())));
+      }
+      return proposed;
+    }
+
+    function renderAlbumTagComparison() {
+      const comparison = albumTagComparison;
+      const {edition, loading, error, local, tracks} = comparison;
+      const candidate = tracks?.[comparison.trackIndex];
+      const original = local?.tags || {};
+      const target = candidate?.tags || {};
+      const fields = Object.keys({...original,...target}).sort();
+      const values = items => items?.filter(value=>value.trim()) || [];
+      const preview = tracks ? editionTagPreview(comparison) : {};
+      return `<div class="space-y-3 text-xs">
+        <h3 class="font-bold">${esc([edition.title,edition.country,edition.date,edition.format,edition.catalogue].filter(Boolean).join(' · '))}</h3>
+        ${loading ? `<p role="status">${comparison.waitingForProvider ? 'Waiting for MusicBrainz tags…' : 'Loading tags for comparison…'}</p>` : error ? `<p role="alert">${esc(error)}</p>` : `
+          <p>Identified ${Object.keys(preview).length} of ${comparison.files.length} local tracks for this edition.</p>
+          ${Object.keys(preview).length ? albumTagTable(comparison.files.map(file => ({...file,draft:{}})), preview) : ''}
+          <details class="space-y-2" ${Object.keys(preview).length?'':'open'}><summary>Compare individual tracks</summary>
+          <label class="block">Local file<select class="w-full p-2 rounded-xl bg-slate-800" ${listen("change", function() {
+            comparison.fileId = this.value;
+            comparison.local = {tags:comparison.files.find(file => file.id === this.value).original};
+            selectComparisonTrack(comparison);
+            render();
+          })}>${comparison.files.map(file => `<option value="${esc(file.id)}" ${file.id===comparison.fileId?'selected':''}>${esc(file.path)}</option>`).join('')}</select></label>
+          <label class="block">MusicBrainz track<select class="w-full p-2 rounded-xl bg-slate-800" ${listen("change",function() {
+            comparison.trackIndex = this.value;
+            render();
+          })}>
+            <option value="">${tracks.length ? 'Choose a release track' : 'No release tracks'}</option>
+            ${tracks.map((track,index) => `<option value="${index}" ${String(index)===String(comparison.trackIndex)?'selected':''}>${esc(mappingLabel(track))}</option>`).join('')}
+          </select></label>
+          ${!local ? '<p>No local tags available.</p>' : ''}
+          ${local && candidate ? `<table class="album-tag-comparison">
+            <thead><tr><th scope="col">Tag</th><th scope="col">Local</th><th scope="col">MusicBrainz</th></tr></thead>
+            <tbody>${fields.map(field => {
+              const localValues = values(original[field]);
+              const musicbrainzValues = values(target[field]);
+              const kept = localValues.length && !musicbrainzValues.length;
+              const changed = !kept && JSON.stringify(localValues) !== JSON.stringify(musicbrainzValues);
+              return `<tr class="${changed?'album-tag-difference':''}"><th scope="row">${esc(field)}${changed?' <span aria-label="Different">≠</span>':''}</th><td>${esc(localValues.join(' · ') || '—')}</td><td>${kept?'— · Keep local':esc(musicbrainzValues.join(' · ') || '—')}</td></tr>`;
+            }).join('')}</tbody></table>` : ''}
+          </details>
+        `}
+      </div>`;
+    }
+
+    function albumTagTable(files, patches = {}, renderAction = () => '') {
+      const proposed = files.map(file => ({...file.original,...file.draft,...patches[file.id]}));
+      const fields = [...new Set(proposed.flatMap(tags => Object.keys(tags)))].sort();
+      const display = values => values?.length ? values.join(' · ') : '—';
+      const uniform = values => values.every(value => JSON.stringify(value) === JSON.stringify(values[0]));
+      const aggregate = values => uniform(values)
+        ? esc(display(values[0]))
+        : `<span class="album-tag-mixed">Mixed across ${values.length} tracks</span>`;
+      if (!fields.length) return '<p>No tags found on this album.</p>';
+      return `<table class="album-tag-comparison">
+        <thead><tr><th scope="col">Tag</th><th scope="col">Original</th><th scope="col">Proposed</th></tr></thead>
+        <tbody>${fields.map(field => {
+          const before = files.map(file => file.original[field] ?? null);
+          const after = proposed.map(tags => tags[field] ?? null);
+          const changed = before.some((value, index) => JSON.stringify(value) !== JSON.stringify(after[index]));
+          return `<tr class="${changed?'album-tag-difference':''}">
+            <th scope="row">${esc(field)}</th>
+            <td>${aggregate(before)}</td>
+            <td>${aggregate(after)}${renderAction(field, uniform(after) ? after[0] : null)}
+              ${!uniform(before) || !uniform(after) ? `<details class="mt-1"><summary>Track values</summary>
+                ${files.map((file,index) => `<p class="py-1"><strong>${esc(file.path.split('/').pop())}</strong><br>${esc(display(before[index]))} → ${esc(display(after[index]))}</p>`).join('')}
+              </details>` : ''}
+            </td></tr>`;
+        }).join('')}</tbody></table>`;
+    }
+
     function renderAlbumProposal() {
-      const {id,state:status,data} = reviewedAlbum;
+      const {id,state:status,data,matrix} = reviewedAlbum;
+      const editable = ['ready','attention'].includes(status) && data.changes?.length;
+      const patches = status === 'accepted' ? {} : Object.fromEntries((data.changes || []).map(change => [change.id,change.patch]));
       const release = data.release;
       const summary = data.summary;
       return `
@@ -841,15 +1057,38 @@
 
             <div>${esc([release.country,release.date,release.format,release.catalogue].filter(Boolean).join(' · '))}</div>
             <div class="mt-1">${summary.matched} matched · ${summary.unmatched} unmatched · ${summary.conflicting} conflicting · ${summary.fields} tag changes</div>
+            ${summary.additional_copies ? `<div>${summary.additional_copies} additional local files share a verified release track</div>` : ''}
             <div>${Math.round(summary.compatibility*100)}% compatibility · ${summary.missing} release tracks without local files</div>
           </div>` : ''}
+          ${renderReleaseAudit(data.audit)}
           ${(data.reasons || []).map(text=>`<p class="text-amber-500">${esc(text)}</p>`).join('')}
           ${(data.evidence || []).map(text=>`<p class="text-slate-500">${esc(text)}</p>`).join('')}
+          <section class="space-y-2" aria-label="Album tags">
+            <h3 class="font-bold">Album tags · ${matrix.files.length} tracks</h3>
+            ${editable ? '<p>Proposal edits apply to all matched tracks.</p>' : ''}
+            ${albumTagTable(matrix.files, patches, (field, values) => editable ? `<details class="mt-1">
+              <summary>Edit proposal</summary>
+              <form class="space-y-1" ${listen("submit", async function(event) {
+                event.preventDefault();
+                await updateProposalField(null,field,'edit',new FormData(this).get('values'));
+              })}>
+                <textarea name="values" aria-label="Proposed ${esc(field)}, one value per line" rows="2" required class="w-full bg-slate-800 p-1">${esc((values || []).join('\n'))}</textarea>
+                <button type="submit" class="px-2 bg-indigo-600">Apply to matched tracks</button>
+              </form>
+              ${(data.changes || []).some(change => Object.hasOwn(change.patch, field))
+                ? albumButton('Ignore proposed tag', () => updateProposalField(null,field,'ignore')) : ''}
+            </details>` : '')}
+            ${!editable ? albumButton('Edit whole album', () => openBulk(id)) : ''}
+          </section>
+          ${release ? albumButton('Compare edition tracks',()=>compareAlbumEdition(id,release)) : ''}
           ${status==='ready' ? albumButton('Accept album',()=>acceptAlbums([id]),true) : ''}
-          ${(status==='attention' || release) ? `<details class="p-2 border border-slate-700 rounded-xl"><summary>Other versions</summary>
+          ${(status==='attention' || release) ? `<details ${albumTagComparison && albumTagComparison.edition.id!==release?.id ? 'open' : ''} class="p-2 border border-slate-700 rounded-xl"><summary>Other versions</summary>
             ${(data.other_versions || []).map(edition=>`<div class="py-2">
               <span>${esc([edition.title,edition.country,edition.date,edition.format,edition.catalogue].filter(Boolean).join(' · '))} · ${Math.round(edition.confidence*100)}%</span>
-              ${albumButton('Use edition',()=>lookupAlbums([id],edition.id))}
+              <div class="flex flex-wrap gap-2 mt-1">
+                ${albumButton('Compare tags',()=>compareAlbumEdition(id,edition))}
+                ${albumButton('Use edition',()=>lookupAlbums([id],edition.id))}
+              </div>
             </div>`).join('')}
             ${release?.group ? `<a href="https://musicbrainz.org/release-group/${encodeURIComponent(release.group)}" target="_blank" rel="noopener noreferrer">Browse release group on MusicBrainz</a>` : ''}
             <form ${listen("submit", async function(event) { event.preventDefault(); await lookupAlbums([id], new FormData(this).get('release').trim()); })} class="flex gap-2 py-2">
@@ -862,7 +1101,7 @@
               await manualAlbumLookup();
             })}
           </details>` : ''}
-          ${(data.changes || []).map(change=>`<details class="p-2 border border-slate-700 rounded-xl">
+          ${data.changes?.length ? `<details><summary>Track overrides</summary>${data.changes.map(change=>`<details class="p-2 border border-slate-700 rounded-xl">
             <summary>${esc(change.path)} · ${Object.keys(change.patch).length} changes</summary>
             ${Object.entries(change.patch).map(([field,values])=>`
               <div class="py-2 border-b border-slate-700">
@@ -879,21 +1118,127 @@
                     ${albumButton('Protect',()=>updateProposalField(change,field,'protect'))}
                   </form>` : ''}
               </div>`).join('')}
-          </details>`).join('')}
+          </details>`).join('')}</details>` : ''}
         </div>`;
     }
 
-    function openAlbumOperation(albums, operation = 'refresh') {
-      albumOperation = {albums, operation, progress:null};
-      state.modal = 'album-operation';
+    const albumCommands = {
+      refresh: ['Refresh metadata', 'view-refresh'],
+      identify: ['Identify (AcoustID)', 'picard-analyze'],
+      scripts: ['Tagging script', 'picard-auto-tag'],
+      naming: ['Naming script', 'picard-tags-from-filename'],
+      artist: ['Artist normalisation', 'picard-edit-tags'],
+      artwork: ['Retrieve artwork', 'image-missing'],
+      upload: ['Upload front cover', 'document-open'],
+      audit: ['Check release IDs and covers', 'picard-analyze'],
+    };
+
+    function picardActionIcon(name) {
+      return `<img class="album-action-icon" src="/picard-icons/${name}.png" alt="" width="24" height="24">`;
+    }
+
+    function commandIcon(operation) {
+      return picardActionIcon(albumCommands[operation][1]);
+    }
+
+    function chooseAlbumOperation(operation) {
+      albumOperation.operation = operation;
+      albumOperation.targetAlbums = ['refresh','identify','artwork','audit'].includes(operation)
+        ? albumOperation.albums.filter(id => !workspaceAlbums.find(album => album.id===id)?.local_only)
+        : albumOperation.albums;
+      albumOperation.progress = null;
+      albumOperation.previousAudit = null;
+      if (operation === 'audit' && albumOperation.targetAlbums.length === 1) loadPreviousAudit(albumOperation);
       render();
+    }
+
+    function openAlbumOperation(albums, operation = null, chooseEditAlbum = false) {
+      albumOperation = {albums, operation:null, progress:null, chooseEditAlbum};
+      state.modal = 'album-operation';
+      chooseAlbumOperation(operation);
+    }
+
+    function renderAlbumMenu(current) {
+      const local = current.albums.filter(id => workspaceAlbums.find(album => album.id===id)?.local_only);
+      const lookupEnabled = current.albums.filter(id => !local.includes(id));
+      const command = key => [albumCommands[key][0], albumCommands[key][1], () => chooseAlbumOperation(key)];
+      const groups = [
+        ['Matching', [
+          ...(lookupEnabled.length ? [
+            command('refresh'),
+            ...(state.view === 'workspace' ? [] : [command('identify')]),
+            ['Manage locally','picard-edit-tags', async () => {
+              await closeModal();
+              await setAlbumLocalManagement(lookupEnabled,true);
+            }]
+          ] : []),
+          ...(local.length ? [['Enable lookup','picard-auto-tag', async () => {
+            await closeModal();
+            await setAlbumLocalManagement(local,false);
+          }]] : [])
+        ]],
+        ['Tags & files', ['scripts','naming','artist'].map(command)],
+        ['Artwork', [...(lookupEnabled.length ? [command('artwork')] : []), command('upload'),
+          ...(lookupEnabled.length ? [command('audit')] : [])]],
+        ['History', [['Review rollback','view-refresh', () => reviewAlbumRollback(current.albums)]]]
+      ];
+      return groups.filter(([,items]) => items.length).map(([title,items]) => `<section class="album-action-group">
+        <h3>${esc(title)}</h3>
+        <ul class="album-action-list">${items.map(([label, icon, action]) => `<li>
+          <button type="button" ${listen("click", async () => action())}>
+            ${picardActionIcon(icon)}<span>${esc(label)}</span>${icons.chevronRight}
+          </button>
+        </li>`).join('')}</ul>
+      </section>`).join('');
+    }
+
+    function renderAlbumActionsPopup() {
+      const current = albumOperation;
+      const operation = current.operation;
+      return `
+        <div class="album-actions-overlay" ${listen("click", async function(event) {
+          if (event.target === this) await closeModal();
+        })}>
+          <div class="album-actions-popup" role="dialog" aria-modal="true" aria-labelledby="album-actions-heading">
+            <div class="album-actions-heading">
+              <div>
+                <h2 id="album-actions-heading">${operation ? commandIcon(operation) + esc(albumCommands[operation][0]) : current.chooseEditAlbum ? 'Edit an album' : 'Album actions'}</h2>
+                <p>${current.targetAlbums.length} selected album${current.targetAlbums.length===1?'':'s'}</p>
+              </div>
+              <button type="button" class="album-popup-icon-button" aria-label="Close album actions" ${listen("click", closeModal)}>${icons.x}</button>
+            </div>
+            ${operation ? `
+              <button type="button" class="album-actions-back" ${listen("click", () => chooseAlbumOperation(null))}
+                ${current.running?'disabled':''}>${icons.arrowLeft} All album actions</button>
+              ${renderAlbumOperation()}
+            ` : `
+              ${current.chooseEditAlbum ? `<ul class="album-action-list">${workspaceAlbums
+                .filter(album => current.albums.includes(album.id)).map(album => `<li>
+                  <button type="button" ${listen("click", () => openBulk(album.id))}>
+                    ${picardActionIcon('picard-edit-tags')}<span>${esc(album.title)}</span>${icons.chevronRight}
+                  </button>
+                </li>`).join('')}</ul>` : renderAlbumMenu(current)}
+            `}
+          </div>
+        </div>`;
+    }
+
+    async function loadPreviousAudit(current) {
+      try {
+        const {audit} = await api('album-audits/'+encodeURIComponent(state.activeWsId)+'/'+current.targetAlbums[0]);
+        if (albumOperation === current && state.modal==='album-operation' && !current.running && !current.progress) {
+          current.previousAudit = audit; render();
+        }
+      } catch (error) {
+        showToast(error.message);
+      }
     }
 
     async function startAlbumOperation(operation, form) {
       const active = albumOperation;
       const script = form.get('script');
       const upload = operation === 'upload' ? await base64(form.get('upload')) : undefined;
-      const {job} = await albumAction('operation',active.albums,{operation,script,upload,move:form.has('move'),
+      const {job} = await albumAction('operation',active.targetAlbums,{operation,script,upload,move:form.has('move'),
         source:form.get('source')?.trim(),preferred:form.get('preferred')?.trim(),mbid:form.get('mbid')?.trim(),confirm_local:form.has('confirm_local'),whole_artist:form.has('whole_artist'),remember:form.has('remember')});
       Object.assign(active,{job,operation,running:true});
       render();
@@ -914,11 +1259,6 @@
         <form class="space-y-3 text-xs" ${listen("submit",async function(event) {
           event.preventDefault(); await startAlbumOperation(operation,new FormData(this));
         })}>
-          <div>${current.albums.length} selected albums</div>
-          <select aria-label="Album operation" ${listen("change",function() { current.operation=this.value; current.progress=null; render(); })} class="w-full p-2 rounded-xl bg-slate-100 dark:bg-slate-800">
-            ${[['refresh','Refresh metadata'],['identify','Identify (AcoustID)'],['scripts','Tagging script'],['naming','Naming script'],['artist','Artist normalisation'],['artwork','Retrieve artwork'],['upload','Upload front cover']].map(([key,title])=>`
-              <option value="${key}" ${key===operation?'selected':''}>${title}</option>`).join('')}
-          </select>
           ${['scripts','naming'].includes(operation)?`<textarea name="script" rows="4" placeholder="Picard script" required class="w-full p-2 bg-slate-800"></textarea>
             ${operation==='naming'?'<label><input type="checkbox" name="move"> Allow moves</label>':''}`:''}
           ${operation==='upload'?'<label class="block">Front cover <input type="file" name="upload" accept="image/jpeg,image/png" required></label>':''}
@@ -930,10 +1270,12 @@
             <label class="block"><input type="checkbox" name="remember"> Remember this preferred name for future matches</label>`:''}
           <button type="submit" ${current.running?'disabled':''} class="w-full px-3 py-2 rounded-xl bg-indigo-600 text-white">${current.running?'Processing…':'Run for selected albums'}</button>
         </form>
+        ${operation==='audit' && !current.progress ? renderReleaseAudit(current.previousAudit) : ''}
         ${current.progress ? `<div class="space-y-2 text-xs">
           ${current.progress.albums.map(outcome=>`<details class="p-2 border border-slate-700 rounded-xl">
             <summary>${esc(workspaceAlbums.find(album=>album.id===outcome.album)?.title || outcome.album)} · ${esc(outcome.state)}</summary>
             ${outcome.reason?`<p>${esc(outcome.reason)}</p>`:''}
+            ${outcome.result?.release_ids ? renderReleaseAudit(outcome.result) : ''}
             ${(outcome.result?.covers || []).map(cover=>makeCover(cover.digest,'','','w-16 h-16')).join('')}
             ${(outcome.result?.candidates || []).map(candidate=>`<p>${esc(candidate.title)} · ${esc(candidate.artist)}</p>`).join('')}
             ${(outcome.result?.script_changes || []).map(change=>`<p>${esc(change.path)} · ${esc(JSON.stringify(change.patch))}</p>`).join('')}
@@ -956,24 +1298,81 @@
       `;
     }
 
+    const releasePreferenceGroups = [
+      ['types', 'Preferred release types'],
+      ['countries', 'Preferred release countries'],
+      ['formats', 'Preferred medium formats'],
+      ['statuses', 'Preferred release statuses']
+    ];
+    let releasePreferenceOptions;
+
     async function openAlbumPreferences() {
-      [albumPreferences, albumScriptPresets] = await Promise.all([api('album-preferences'),api('scripts')]);
+      [albumPreferences, albumScriptPresets, releasePreferenceOptions] = await Promise.all([
+        api('album-preferences'), api('scripts'), api('release-preference-options')
+      ]);
       state.modal = 'album-preferences';
       render();
+    }
+
+    function releasePreferenceGroup(key, title) {
+      const choices = Object.entries(releasePreferenceOptions[key]).sort((a,b) => a[1].localeCompare(b[1]));
+      const chosen = new Map((albumPreferences[key] || []).map(saved => {
+        return choices.find(([value, label]) => [value, label, label.replace(/^\[|\]$/g, '')]
+          .some(text => text.toLowerCase() === saved.toLowerCase())) || [saved, saved];
+      }));
+      const option = ([value, label]) => `<option value="${esc(value)}">${esc(label)}</option>`;
+      return `<fieldset class="release-preference-group">
+        <legend class="font-semibold">${esc(title)}</legend>
+        <div class="release-preference-lists">
+          <label>Available<select aria-label="Available" data-available size="5" class="bg-slate-800">${choices.filter(([value]) => !chosen.has(value)).map(option).join('')}</select></label>
+          <label>Preferred<select aria-label="Preferred" name="${key}" size="5" class="bg-slate-800">${Array.from(chosen, option).join('')}</select></label>
+        </div>
+        <div class="release-preference-buttons" ${listen('click', function(event) {
+          const action = event.target.dataset.preferenceAction;
+          if (!action) return;
+          const group = this.closest('fieldset');
+          const available = group.querySelector('[data-available]');
+          const preferred = group.querySelector('[name]');
+          const selected = preferred.selectedOptions[0];
+          if (action === 'add' && available.selectedOptions.length) {
+            if (preferred.length >= 10) return showToast('Choose up to 10 preferences per group.');
+            const adding = available.selectedOptions[0];
+            preferred.append(adding);
+            adding.selected = true;
+          }
+          if (action === 'remove' && selected) {
+            const next = Array.from(available.options).find(item => item.text.localeCompare(selected.text) > 0);
+            available.insertBefore(selected, next || null);
+          }
+          if (action === 'up' && selected?.previousElementSibling) {
+            preferred.insertBefore(selected, selected.previousElementSibling);
+            selected.selected = true;
+          }
+          if (action === 'down' && selected?.nextElementSibling) {
+            preferred.insertBefore(selected.nextElementSibling, selected);
+            selected.selected = true;
+          }
+        })}>
+          <button type="button" data-preference-action="add" class="bg-slate-800">Add →</button>
+          <button type="button" data-preference-action="remove" class="bg-slate-800">← Remove</button>
+          <button type="button" data-preference-action="up" class="bg-slate-800">↑ Up</button>
+          <button type="button" data-preference-action="down" class="bg-slate-800">↓ Down</button>
+        </div>
+      </fieldset>`;
     }
 
     function renderAlbumPreferences() {
       return `<form class="space-y-3 text-xs" ${listen("submit",async function(event) {
         event.preventDefault();
-        const values=new FormData(this);
-        const preferences=Object.fromEntries(['countries','formats','statuses'].map(key=>[key,values.get(key).split(',').map(value=>value.trim()).filter(Boolean)]));
-        preferences.scripts=lines(values.get('scripts'));
+        const preferences = Object.fromEntries(releasePreferenceGroups.map(([key]) =>
+          [key, Array.from(this.elements[key].options, option => option.value)]));
+        preferences.scripts = lines(this.elements.scripts.value);
         await api('album-preferences','POST',preferences);
         await closeModal();
         showToast('Release preferences saved.');
       })}>
-        ${[['countries','Preferred countries'],['formats','Preferred formats'],['statuses','Preferred release statuses']].map(([key,title])=>`
-          <label class="block">${title}<input name="${key}" value="${esc((albumPreferences[key] || []).join(', '))}" placeholder="Comma-separated values" class="w-full p-2 rounded-xl bg-slate-800"></label>`).join('')}
+        <p>Add options to the Preferred lists. The first entry gets the most weight during album lookup.</p>
+        ${releasePreferenceGroups.map(([key, title]) => releasePreferenceGroup(key, title)).join('')}
         <label class="block">Automatic tagging scripts, one saved preset name per line
           <textarea name="scripts" rows="3" class="w-full p-2 rounded-xl bg-slate-800">${esc((albumPreferences.scripts || []).join('\n'))}</textarea>
         </label>
@@ -1047,7 +1446,7 @@
               </div>
               <div id="ws-extra-actions" ${state.wsActionsOpen?'':'hidden'} class="space-y-2">
               <div class="grid grid-cols-1 gap-2">
-                <button ${listen("click", function(event) { state.bulkScope='workspace'; openBulk() })} class="py-2.5 rounded-xl bg-slate-700 hover:bg-slate-600 text-white text-xs font-semibold flex items-center justify-center gap-1.5">${icons.edit} Bulk edit</button>
+                <button ${listen("click", function(event) { return openBulk() })} class="py-2.5 rounded-xl bg-slate-700 hover:bg-slate-600 text-white text-xs font-semibold flex items-center justify-center gap-1.5">${icons.edit} Bulk edit</button>
               </div>
               <div class="grid grid-cols-3 gap-1">                <button ${listen("click", async function(event) { await clusterSelected() })} class="justify-center px-3 py-2 rounded-xl bg-slate-800 dark:bg-slate-700 text-[11px] font-medium border border-slate-700">${icons.pCluster} Cluster</button>
                 <button ${listen("click", async function(event) { await startMatch({action:'lookup',files:[...state.wsSelected]}) })} class="justify-center px-3 py-2 rounded-xl bg-slate-800 dark:bg-slate-700 text-[11px] font-medium border border-slate-700">${icons.pLookup} Lookup</button>
@@ -1229,18 +1628,163 @@
       ['duplicate_candidates','Possible duplicates'],['inconsistent_album_artists','Inconsistent album artists']
     ];
 
-    const prefSchema = {
-      'General & providers': [['MusicBrainz server','https://musicbrainz.org'],['AcoustID enabled',true],['Request timeout (seconds)','30'],['Preferred locale','en'],['Check for metadata updates',true]],
-      'Metadata': [['Translate artist names',false],['Use standardized artist names',false],['Use standardized instrument credits',false],['Use release relationships',true],['Use recording relationships',true],['Use genres',true],['Use folksonomy tags',false],['Maximum genres','5'],['Minimum genre usage (%)','10'],['Genre filter',''],['Preserve tags',''],['Clear existing tags',false],['Respect protected fields',true]],
-      'Release preferences': [['Preferred countries','JP, XW'],['Preferred formats','Digital Media, CD'],['Preferred release types','Album, Single, EP'],['Preferred release status',['Official','Any']],['Ignore video tracks',true]],
-      'Matching': [['File lookup threshold (%)','70'],['Cluster lookup threshold (%)','70'],['Track matching threshold (%)','70'],['Allow unmatched manual tagging',true]],
-      'Cover art': [['Embed artwork',true],['Save artwork separately',false],['Artwork filename','cover'],['Cover Art Archive',true],['Release group fallback',true],['Front cover only',true],['Artwork size',['500','250','1200','Original']],['Replace existing artwork',false]],
-      'File naming & moving': [['Rename files',false],['Move files',false],['Destination root','/music'],['Windows-compatible filenames',false],['ASCII filenames',false],['Move additional files',false],['Additional file patterns','*.jpg *.cue *.log'],['Remove empty directories',false]],
-      'Tags & formats': [['Write tags',true],['ID3 version',['2.4','2.3']],['ID3 encoding',['UTF-8','UTF-16']],['Preserve unknown tags',true],['Write APEv2 tags',false],['Preserve embedded artwork',true]],
-      'Library & indexing': [['Library root','/music'],['Incremental scanning',true],['Scan interval (minutes)','60'],['Follow symlinks',false],['Excluded paths',''],['Detect external modifications',true]],
-      'Jobs & recovery': [['Worker concurrency','2'],['Retain job history (days)','30'],['Retain rollback records (days)','30'],['Detect hardlinks',true],['Require commit review',true]],
-      'Interface & advanced': [['Density',['Comfortable','Compact']],['Language',['System','English','Polish','Japanese']],['Debug logging',false],['Provider cache',true],['Plugin compatibility (planned)',false]]
-    };
+    const settingsPages = ['General & providers', 'Metadata', 'Release preferences', 'Matching', 'Cover art',
+      'File naming & moving', 'Tags & formats', 'Tagging scripts', 'Library & indexing', 'Jobs & recovery', 'Interface'];
+    let settingsData, settingsRoots = [];
+
+    async function openSettingsPage(name) {
+      [settingsData,settingsRoots] = await Promise.all([api('settings'),api('roots')]);
+      state.prefPage = name;
+      state.modal = 'pref-page';
+      render();
+    }
+
+    function settingInput(name, label, {min,max,step=1,options} = {}) {
+      const current = settingsData.preferences[name];
+      return `<label class="block space-y-1">
+        <span class="font-semibold">${esc(label)}</span>
+        ${options ? `<select name="${name}" aria-label="${esc(label)}" class="w-full p-2 rounded-xl bg-slate-100 dark:bg-slate-800">
+          ${options.map(([key,title])=>`<option value="${key}" ${key===current?'selected':''}>${esc(title)}</option>`).join('')}
+        </select>` : `<input type="number" name="${name}" aria-label="${esc(label)}" value="${current}" min="${min}" max="${max}" step="${step}" required class="w-full p-2 rounded-xl bg-slate-100 dark:bg-slate-800">`}
+      </label>`;
+    }
+
+    function settingsForm(fields, content) {
+      return `<form class="space-y-3" ${listen("submit",async function(event) {
+        event.preventDefault();
+        const form = new FormData(this);
+        const body = Object.fromEntries(fields.map(key=>[key,
+          key==='preserve_tags' ? lines(form.get(key)).map(tag=>tag.trim().toLowerCase()).filter(Boolean)
+          : ['cover_resolution','id3_tag_version'].includes(key) ? form.get(key)
+          : ['windows_names','ascii_names'].includes(key) ? form.has(key) : Number(form.get(key))
+        ]));
+        const result = await api('settings','POST',body);
+        settingsData.preferences = result.preferences;
+        render();
+        showToast('Settings saved.');
+      })}>
+        ${content}
+        <button type="submit" class="w-full p-2 rounded-xl bg-indigo-600 text-white font-semibold">Save settings</button>
+      </form>`;
+    }
+
+    async function openSettingAlbumAction(action) {
+      if (inOpenAlbum()) return openAlbumOperation([state.libScope.id],action);
+      await reloadWorkspaceAlbums();
+      const albums = selectedWorkspaceAlbums();
+      if (!albums.length) throw new Error('Select one or more albums in Workspace first.');
+      return openAlbumOperation(albums,action);
+    }
+
+    function settingsContent(name) {
+      if (name==='General & providers') return `
+        <p>MusicBrainz · ${settingsData.musicbrainz_configured?'Contact configured':'Set PICARR_CONTACT in the service environment'}</p>
+        <p>AcoustID · ${settingsData.acoustid_configured?'Credentials configured':'Set an AcoustID key in the service environment'}</p>
+        <p>Access · ${settingsData.password_required?'Password-protected':'Password-free LAN'}</p>
+        ${settingsForm(['request_timeout'],settingInput('request_timeout','Provider request timeout (seconds)',{min:10,max:60}))}
+      `;
+      if (name==='Release preferences') return albumButton('Edit release types, countries, formats and statuses',openAlbumPreferences,true);
+      if (name==='Matching') return settingsForm(['minimum_compatibility','minimum_track_compatibility','ambiguity_margin'],
+        settingInput('minimum_compatibility','Minimum album compatibility (%)',{min:70,max:100}) +
+        settingInput('minimum_track_compatibility','Minimum track compatibility (%)',{min:60,max:100}) +
+        settingInput('ambiguity_margin','Edition ambiguity margin (percentage points)',{min:0,max:15,step:0.1}) +
+        '<p>Picarr checks embedded release IDs on every lookup. Conflicting IDs appear in album review.</p>');
+      if (name==='Cover art') return settingsForm(['cover_resolution','cover_tolerance'],
+        settingInput('cover_resolution','Preferred cover art resolution',{options:[
+          ['250','250 px'],['500','500 px'],['1200','1200 px'],['original','Original'],
+        ]}) +
+        settingInput('cover_tolerance','Cover comparison tolerance (%)',{min:1,max:25}) +
+        '<p>Picarr compares front covers against Cover Art Archive. Retrieval and comparison leave embedded artwork unchanged until Commit.</p>') +
+        albumButton('Check IDs and covers for selected albums',()=>openSettingAlbumAction('audit'));
+      if (name==='Metadata') return `
+        ${settingsForm(['preserve_tags'],`<label class="block space-y-1"><span class="font-semibold">Preserve tags during automatic matching</span>
+          <textarea name="preserve_tags" rows="3" placeholder="One lowercase tag name per line" class="w-full p-2 rounded-xl bg-slate-100 dark:bg-slate-800">${esc(settingsData.preferences.preserve_tags.join('\n'))}</textarea></label>`)}
+        <h3 class="font-bold">Preferred artist names</h3>
+        ${settingsData.artist_rules.map(rule=>`<div class="p-2 rounded-xl bg-slate-100 dark:bg-slate-800">
+          <div>${esc(rule.source)} → ${esc(rule.preferred)}</div>
+          <div class="break-all">${esc(rule.mbid)}</div>
+          ${albumButton('Remove rule',async()=>{await api('settings/artist-rule','POST',{mbid:rule.mbid,remove:true}); await openSettingsPage(name);})}
+        </div>`).join('')}
+        <form class="space-y-2" ${listen("submit",async function(event) {
+          event.preventDefault();
+          const fields=Object.fromEntries([...new FormData(this)].map(([key,value])=>[key,value.trim()]));
+          await api('settings/artist-rule','POST',fields); await openSettingsPage(name); showToast('Artist rule saved.');
+        })}>
+          <label class="block">Artist MusicBrainz ID <input name="mbid" required class="w-full p-2 bg-slate-100 dark:bg-slate-800"></label>
+          <label class="block">Existing name <input name="source" required class="w-full p-2 bg-slate-100 dark:bg-slate-800"></label>
+          <label class="block">Preferred name <input name="preferred" required class="w-full p-2 bg-slate-100 dark:bg-slate-800"></label>
+          <button type="submit" class="w-full p-2 rounded-xl bg-indigo-600 text-white">Save artist rule</button>
+        </form>`;
+      if (name==='File naming & moving') return `
+        <p>Preview naming scripts before moving files. Moves stay within the configured music root.</p>
+        ${settingsForm(['windows_names','ascii_names'],`<label class="block"><input type="checkbox" name="windows_names" ${settingsData.preferences.windows_names?'checked':''}> Windows-compatible filenames</label>
+          <label class="block"><input type="checkbox" name="ascii_names" ${settingsData.preferences.ascii_names?'checked':''}> ASCII filenames</label>`)}
+
+        ${albumButton('Preview filename changes for selected albums',()=>openSettingAlbumAction('naming'),true)}
+        ${albumButton('Manage saved scripts',openScripts)}
+      `;
+      if (name==='Tags & formats') return settingsForm(['id3_tag_version'],
+        settingInput('id3_tag_version','MP3 tag version',{options:[['2.4','ID3v2.4'],['2.3','ID3v2.3']]}));
+      if (name==='Tagging scripts') return `
+        ${albumButton('Configure automatic script order',openAlbumPreferences,true)}
+        ${albumButton('Manage saved scripts',openScripts)}
+        ${albumButton('Preview tagging script for selected albums',()=>openSettingAlbumAction('scripts'))}
+      `;
+      if (name==='Library & indexing') return `
+        ${settingsRoots.map(root=>`<section class="p-2 rounded-xl bg-slate-100 dark:bg-slate-800">
+          <div class="font-bold">${esc(root.label)}</div>
+          <div>${esc(root.state)}${root.scan_paused?' · Paused':''}</div>
+          <div class="flex flex-wrap gap-2 mt-1">
+            ${root.scan_paused ? '' : albumButton('Scan',()=>scanFromSettings(root.id,false))}
+            ${root.scan_paused ? '' : albumButton('Force rescan',()=>scanFromSettings(root.id,true))}
+            ${albumButton(root.scan_paused?'Resume indexing':'Pause indexing',async()=>{
+              await api('roots/'+encodeURIComponent(root.id),'POST',{scan_paused:!root.scan_paused});
+              await openSettingsPage(name);
+            })}
+          </div>
+        </section>`).join('')}
+        <label class="block">Library health
+          <select class="w-full p-2 rounded-xl bg-slate-100 dark:bg-slate-800" ${listen("change",async function() {
+            if (!this.value) return;
+            Object.assign(state,{libFilter:this.value,libMode:'tracks',libScope:null,libSearch:''});
+            await navigate('library');
+          })}>
+            <option value="">Browse a health filter</option>
+            ${libraryHealth.map(([key,label])=>`<option value="${key}">${label}</option>`).join('')}
+          </select>
+        </label>`;
+      if (name==='Jobs & recovery') return `
+        ${albumButton('Open Activity',()=>navigate('activity'),true)}
+        ${albumButton('Reconcile interrupted writes',reconcile)}
+        ${settingsData.password_required
+          ? '<a href="/api/v1/backup" class="block p-2 rounded-xl bg-slate-100 dark:bg-slate-800">Download database backup</a>'
+          : '<p>For password-free LAN access, use the host database backup command.</p>'}
+      `;
+      return `
+        <div class="flex gap-2">
+          ${['system','light','dark'].map(theme=>albumButton({system:'System',light:'Light',dark:'Darkly'}[theme],()=>setTheme(theme),state.theme===theme)).join('')}
+        </div>
+        <label class="block">Row density
+          <select class="w-full p-2 rounded-xl bg-slate-100 dark:bg-slate-800" ${listen("change",function() {
+            if ((this.value==='Compact')!==state.compact) toggleDensity();
+          })}>
+            <option ${state.compact?'':'selected'}>Comfortable</option><option ${state.compact?'selected':''}>Compact</option>
+          </select>
+        </label>
+        <label class="block">Default Library view
+          <select class="w-full p-2 rounded-xl bg-slate-100 dark:bg-slate-800" ${listen("change",function() {
+            localStorage.setItem('picarr-library-view',this.value); showToast('Default Library view saved.');
+          })}>
+            ${['albums','artists','tracks','folders'].map(mode=>`<option value="${mode}" ${defaultLibraryView()===mode?'selected':''}>${mode[0].toUpperCase()+mode.slice(1)}</option>`).join('')}
+          </select>
+        </label>`;
+    }
+
+    async function scanFromSettings(root, force) {
+      await api('scans','POST',{roots:[root],force});
+      await navigate('activity');
+    }
+
     function renderReviewItems(items) {
       function rows(group) {
         return group.map(t => `
@@ -1272,11 +1816,11 @@
       if (!state.modal) return '';
 
       // Wrap helper
-      const sheetWrap = (title, body, footer = '') => `
+      const sheetWrap = (title, body, footer = '', back = closeModal) => `
         <div class="absolute inset-0 bg-slate-950/60 backdrop-blur-[2px] z-40 flex flex-col justify-end sm:justify-center">
           <div class="w-full h-full sm:h-[94%] bg-white dark:bg-slate-900 sm:rounded-t-[1.75rem] flex flex-col overflow-hidden animate-slide-up shadow-2xl">
             <div class="shrink-0 flex items-center justify-between px-4 py-3 border-b border-slate-200 dark:border-slate-800">
-              <button ${listen("click", async function(event) { await closeModal() })} class="p-2 -ml-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 touch-target flex items-center justify-center" aria-label="Back">${icons.arrowLeft}</button>
+              <button ${listen("click", back)} class="p-2 -ml-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 touch-target flex items-center justify-center" aria-label="Back">${icons.arrowLeft}</button>
               <h2 class="text-sm font-bold truncate px-2">${title}</h2>
               <div class="w-9"></div>
             </div>
@@ -1299,9 +1843,11 @@
         </div>
       `;
 
+      if (state.modal === 'album-tag-comparison') return sheetWrap('Compare tags',renderAlbumTagComparison(),'',
+        () => { state.modal = 'album-proposal'; render(); });
       if (state.modal === 'album-proposal') return sheetWrap('Album match review',renderAlbumProposal());
       if (state.modal === 'batch-album-review') return sheetWrap('Review albums',renderBatchAlbumReview());
-      if (state.modal === 'album-operation') return sheetWrap('Album actions',renderAlbumOperation());
+      if (state.modal === 'album-operation') return renderAlbumActionsPopup();
       if (state.modal === 'album-preferences') return dialogWrap('Release preferences',renderAlbumPreferences());
 
       if (state.modal === 'album-match') {
@@ -1326,39 +1872,14 @@
 
       if (state.modal === 'preferences') {
         return dialogWrap('Preferences', `<div class="space-y-2">
-          ${Object.keys(prefSchema).map(name=>`
-            <button ${listen("click", () => { state.prefPage=name; state.modal='pref-page'; render(); })} class="w-full p-3 rounded-xl bg-slate-100 dark:bg-slate-800 text-left font-semibold">${esc(name)} ›</button>`).join('')}
-          <button ${listen("click", openScripts)} class="w-full p-3 rounded-xl bg-indigo-600 text-white">Tagging & naming scripts ›</button>
+          ${settingsPages.map(name=>`
+            <button ${listen("click", async () => openSettingsPage(name))} class="w-full p-3 rounded-xl bg-slate-100 dark:bg-slate-800 text-left font-semibold">${esc(name)} ›</button>`).join('')}
         </div>`);
       }
       if (state.modal === 'pref-page') {
-        const name = state.prefPage;
-        return dialogWrap(name, `<div class="space-y-3">
+        return dialogWrap(state.prefPage, `<div class="space-y-3 text-xs">
           <button ${listen("click", () => { state.modal='preferences'; render(); })}>‹ All preferences</button>
-          ${name==='Release preferences'?albumButton('Configure edition preferences',openAlbumPreferences,true):''}
-          ${name === 'Library & indexing'  ? `<label class="block p-3 rounded-xl bg-slate-100 dark:bg-slate-800">
-            <span class="block font-semibold mb-2">Library health</span>
-            <select class="w-full bg-transparent" ${listen("change", async function() {
-              if (!this.value) return;
-              Object.assign(state,{libFilter:this.value,libMode:'tracks',libScope:null,libSearch:''});
-              await navigate('library');
-            })}>
-              <option value="">Browse a health filter</option>
-              ${libraryHealth.map(([key,label])=>`<option value="${key}">${label}</option>`).join('')}
-            </select>
-          </label>` : ''}
-          ${prefSchema[name].map(([label]) => {
-            const density = label === 'Density';
-            return `<label class="block p-3 rounded-xl bg-slate-100 dark:bg-slate-800">
-              <span class="block font-semibold mb-2">${esc(label)}</span>
-              ${density ? `<select class="w-full bg-transparent" ${listen("change", function() {
-                if ((this.value === 'Compact') !== state.compact) toggleDensity();
-              })}>
-                <option ${state.compact ? '' : 'selected'}>Comfortable</option>
-                <option ${state.compact ? 'selected' : ''}>Compact</option>
-              </select>` : `<span class="text-xs text-slate-500">${preferenceStatus(label)}</span>`}
-            </label>`;
-          }).join('')}
+          ${settingsContent(state.prefPage)}
         </div>`);
       }
 
@@ -1378,8 +1899,8 @@
             <div>
               <div class="text-xs font-bold uppercase text-slate-500 mb-2">Access Mode & Diagnostics</div>
               <div class="flex gap-2">
-                <button ${listen("click", async function(event) { await navigate('activity') })} class="flex-1 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold">Toggle: ${state.accessMode==='lan-open'?'LAN Open':'Protected'}</button>
-                <button ${listen("click", async function(event) { await checkAccess() })} class="flex-1 py-2.5 rounded-xl bg-slate-900 dark:bg-slate-700 text-white text-xs font-semibold">Sign-in prompt</button>
+                <button ${listen("click", async function(event) { await navigate('activity') })} class="flex-1 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold">Access: ${state.accessMode==='lan-open'?'LAN Open':'Protected'}</button>
+                <button ${listen("click", async function(event) { await checkAccess() })} class="flex-1 py-2.5 rounded-xl bg-slate-900 dark:bg-slate-700 text-white text-xs font-semibold">Access diagnostics</button>
               </div>
             </div>
           </div>
@@ -1579,17 +2100,33 @@
 
       // --- BULK & WHOLE-ALBUM EDITOR ---
       if (state.modal === 'bulk-editor') {
-        const count = bulkSnapshot?.files.length ?? (state.bulkScope==='album' ? state.libScope?.count || 0 : state.wsSelected.size);
+        const count = bulkTagList?.files.length ?? (bulkAlbumId ? state.libScope?.count || 0 : state.wsSelected.size);
+        const canStage = bulkSnapshot?.tag && bulkSnapshot.tag === state.bulkTagInput;
         return sheetWrap('Bulk & Album Editor', `
           <div class="space-y-4">
             <div class="p-3 rounded-2xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-900 text-xs">
-              <div class="font-bold text-indigo-900 dark:text-indigo-200">${state.bulkScope==='album' ? 'Every indexed track in album' : 'Selected workspace tracks'}</div>
+              <div class="font-bold text-indigo-900 dark:text-indigo-200">${bulkAlbumId ? 'Every indexed track in album' : 'Selected workspace tracks'}</div>
               <div class="text-indigo-700/80 dark:text-indigo-300/80">Targeting <strong>${count} tracks</strong></div>
             </div>
-            <div class="flex gap-2">
-              <input type="text" value="${esc(state.bulkTagInput)}" ${listen("input", function(event) { state.bulkTagInput=this.value })} placeholder="Tag name" class="flex-1 px-3 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm font-mono" />
-              <button ${listen("click", async function(event) { await inspectBulk() })} class="px-4 py-2.5 rounded-xl bg-slate-900 dark:bg-slate-700 text-white text-xs font-semibold">Inspect tag</button>
-            </div>
+            ${bulkTagList ? albumTagTable(bulkTagList.files, {}, (tag, values) => albumButton('Edit', async () => {
+              state.bulkCustomTag = false;
+              state.bulkReplaceText = (values || []).join('\n');
+              await inspectBulk(tag);
+              document.getElementById('album-tag-edit')?.scrollIntoView({block:'nearest'});
+            })) : '<p role="status">Loading album tags…</p>'}
+            <details ${state.bulkCustomTag?'open':''}><summary>Add a new tag</summary>
+              <form class="flex gap-2" ${listen("submit", async function(event) {
+                event.preventDefault();
+                state.bulkCustomTag = true;
+                state.bulkReplaceText = '';
+                await inspectBulk(new FormData(this).get('tag').trim().toLowerCase());
+              })}>
+                <input name="tag" aria-label="New tag name" value="${state.bulkCustomTag?esc(state.bulkTagInput):''}" required class="flex-1 px-2 py-2 bg-slate-800">
+                <button type="submit" class="px-2">Use tag</button>
+              </form>
+            </details>
+            ${state.bulkTagInput ? `<section id="album-tag-edit" class="space-y-2">
+              <h3 class="font-bold">Edit ${esc(state.bulkTagInput)} across ${bulkAlbumId ? 'album' : 'selected tracks'}</h3>
             <div class="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 space-y-2 text-xs">
               <div class="font-bold">Current values grouped by count</div>
               <div class="flex flex-wrap gap-1.5">
@@ -1601,11 +2138,12 @@
               <textarea rows="3" ${listen("input", function(event) { state.bulkReplaceText=this.value })} class="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm">${esc(state.bulkReplaceText)}</textarea>
             </div>
             <div class="grid grid-cols-2 gap-2">
-              <button ${listen("click", async function(event) { await stageBulk(false) })} class="py-2.5 rounded-xl bg-amber-500 text-white text-xs font-semibold">Stage replacement</button>
-              <button ${listen("click", async function(event) { await stageBulk(true) })} class="py-2.5 rounded-xl bg-rose-600 text-white text-xs font-semibold">Stage removal</button>
+              <button ${listen("click", async function(event) { await stageBulk(false) })} ${canStage?'':'disabled'} class="py-2.5 rounded-xl bg-amber-500 text-white text-xs font-semibold">Stage replacement</button>
+              <button ${listen("click", async function(event) { await stageBulk(true) })} ${canStage?'':'disabled'} class="py-2.5 rounded-xl bg-rose-600 text-white text-xs font-semibold">Stage removal</button>
             </div>
+            </section>` : ''}
             ${state.bulkStagedNotice ? `
-              <button ${listen("click", async function(event) { await openReview(bulkStaged, state.libScope?.id) })} class="w-full py-3 rounded-xl bg-indigo-600 text-white text-xs font-bold">Review album changes</button>
+              <button ${listen("click", async function(event) { bulkAlbumId ? await reviewAlbums([bulkAlbumId]) : await openReview(bulkStaged) })} class="w-full py-3 rounded-xl bg-indigo-600 text-white text-xs font-bold">Review album changes</button>
             ` : ''}
           </div>
         `);
@@ -1730,7 +2268,7 @@
 
     let libraryTrackCount = 0;
     let liveAlbums = [], liveArtists = [], liveFolders = [], editorTrack, editorFile, editorValues, editorBaseline;
-    let reviewPlan, jobDetail, bulkSnapshot, bulkStaged, matchJob, pendingMatch, matchConflicts;
+    let reviewPlan, jobDetail, bulkSnapshot, bulkTagList, bulkStaged, matchJob, pendingMatch, matchConflicts;
     let scriptPresets = [], scriptResult, artworkJob, artworkCandidates = [];
     let matchProgress = {}, savedResults = [], debounce, refreshVersion = 0, pageKey, pollTimer;
     const matchCovers = new Map();
@@ -1806,10 +2344,10 @@
         state.activeWsId = activeWorkspace().id;
         state.accessMode = access.password_required ? 'password-protected' : 'lan-open';
         if (state.view === 'library') {
-          const status = ({drafts:'modified',unmatched:'unmatched',readerrors:'errors',offline:'offline',...Object.fromEntries(libraryHealth.map(([key])=>[key,key]))})[state.libFilter] || '';
+          const status = ({accepted:'accepted',drafts:'modified',unmatched:'unmatched',readerrors:'errors',offline:'offline',...Object.fromEntries(libraryHealth.map(([key])=>[key,key]))})[state.libFilter] || '';
           const mode = state.libScope || state.libMode === 'tracks' ? 'files' : state.libMode;
           const after = cursors.lib.at(-1);
-          const [result, counts] = await Promise.all([api('library/' + mode + '?' + query({q:state.libSearch,...(['albums','artists','files'].includes(mode) ? {all:'1'} : {}),after:mode === 'folders' ? '' : after,artist_after:after,folder_after:after,sort:state.libSort,
+          const [result, counts] = await Promise.all([api('library/' + mode + '?' + query({q:state.libSearch,workspace:state.activeWsId,...(['albums','artists','files'].includes(mode) ? {all:'1'} : {}),after:mode === 'folders' ? '' : after,artist_after:after,folder_after:after,sort:state.libSort,
             folder:state.libScope?.type === 'folder' ? state.libScope.name : '',album:state.libScope?.type === 'album' ? state.libScope.id : '',artist:state.libScope?.type === 'artist' ? state.libScope.name : '',status})), api('library/counts')]);
           libraryTrackCount = counts.tracks;
           if (version !== refreshVersion) return;
@@ -2106,28 +2644,50 @@
       render();
     }
 
-    function openBulk() {
+    function bulkTarget() {
+      return bulkAlbumId ? {album:bulkAlbumId} : {files:[...state.wsSelected]};
+    }
+    let bulkRequest = 0, bulkAlbumId;
+    async function openBulk(album) {
+      bulkAlbumId = album;
+      const request = ++bulkRequest;
       bulkSnapshot = null;
+      bulkTagList = null;
       bulkStaged = [];
+      state.bulkTagInput = '';
+      state.bulkCustomTag = false;
+      state.bulkReplaceText = '';
       state.bulkStagedNotice = false;
       state.modal = 'bulk-editor';
       render();
+      const result = await api('edits/inspect','POST',{...bulkTarget(),matrix:true});
+      if (request !== bulkRequest || state.modal !== 'bulk-editor') return;
+      bulkTagList = result;
+      render();
     }
-    async function inspectBulk() {
-      bulkSnapshot = await api('edits/inspect','POST',{tag:state.bulkTagInput.trim().toLowerCase(),
-        ...(state.bulkScope === 'album' ? {album:state.libScope.id} : {files:[...state.wsSelected]})});
+    async function inspectBulk(tag = state.bulkTagInput) {
+      const request = ++bulkRequest;
+      state.bulkTagInput = tag;
+      bulkSnapshot = null;
+      render();
+      const result = await api('edits/inspect','POST',{tag,...bulkTarget()});
+      if (request !== bulkRequest || state.modal !== 'bulk-editor' || state.bulkTagInput !== tag) return;
+      bulkSnapshot = result;
       render();
     }
     async function stageBulk(remove) {
-      if (!bulkSnapshot || bulkSnapshot.tag !== state.bulkTagInput.trim().toLowerCase()) throw new Error('Inspect the tag first.');
+      if (!bulkSnapshot || bulkSnapshot.tag !== state.bulkTagInput) throw new Error('Choose a tag first.');
       const result = await api('edits/batch','POST',{
         files:bulkSnapshot.files.map(({id,revision,edit_revision}) => ({id,revision,edit_revision})),
         patch:{[bulkSnapshot.tag]:remove ? null : lines(state.bulkReplaceText)},
-        ...(state.bulkScope === 'album' ? {album:state.libScope.id} : {})});
+        ...(bulkAlbumId ? {album:bulkAlbumId} : {})});
       bulkStaged = result.items.filter(f => f.saved).map(f => f.id);
       state.bulkStagedNotice = bulkStaged.length > 0;
       showToast('Staged '+bulkStaged.length+' tracks.');
-      render();
+      if (state.modal === 'bulk-editor') {
+        bulkTagList = await api('edits/inspect','POST',{...bulkTarget(),matrix:true});
+        await inspectBulk();
+      }
     }
     async function openReview(files, album) {
       reviewPlan = await api('changes/preview','POST',{files,...(album ? {album} : {})});
@@ -2338,24 +2898,6 @@
       await closeModal();
     }
 
-    function preferenceStatus(label) {
-      const current = {
-        'MusicBrainz server':'Service configuration',
-        'AcoustID enabled':'Set by service credentials',
-        'Provider cache':'Enabled',
-        'Worker concurrency':'1',
-        'Incremental scanning':'Enabled',
-        'Detect external modifications':'Enabled',
-        'Detect hardlinks':'Enabled',
-        'Require commit review':'Enabled',
-        'Follow symlinks':'Disabled',
-        'Preserve unknown tags':'Enabled',
-        'Allow unmatched manual tagging':'Enabled',
-        'Library root':'See configured roots in Activity',
-      };
-      return current[label] || 'Unavailable as a preference';
-    }
-
     async function openScripts() {
       scriptPresets = await api('scripts');
       state.scriptText = '';
@@ -2477,6 +3019,10 @@
         ${renderModal()}
       `;
       bindHandlers(app);
+      if (state.modal === 'album-operation') {
+        for (const section of app.querySelectorAll(':scope > header, :scope > main, :scope > nav')) section.inert = true;
+        app.querySelector('.album-action-list button, .album-popup-icon-button')?.focus({preventScroll:true});
+      }
     }
 
     function updateToasts() {
@@ -2517,6 +3063,13 @@
     render();
     refresh();
   
+    document.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && state.modal === 'album-operation') {
+        event.preventDefault();
+        closeModal().catch(error => showToast(error.message));
+      }
+    });
+
     document.addEventListener('click', e => {
       const row = e.target.closest('[data-row]');
       if (!row || e.target.closest('button, input, a, select, label')) return;

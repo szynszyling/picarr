@@ -58,6 +58,12 @@ Album lookup ranks a bounded set of release candidates with one-to-one assignmen
 
 The schema 11 migration groups existing indexed files without touching the media. Workspaces persist their album selection and proposal snapshots. An exception in one album leaves other albums in the batch available for acceptance. The 100-album acceptance test uses fixture releases and disposable media. The LAN example can keep the music volume read-only while lookup, staging, and review run.
 
+### Release ID, cover checks, and settings
+
+Every album lookup records which embedded MusicBrainz release IDs were verified, missing, invalid, or different from the selected edition. It compares indexed artwork with the edition's approved front cover when one is available. These checks are visible in album match review and can be run again from **Album actions → Check release IDs and covers**. Cover comparison reports visual similarity and can differ for cropped, edited, or alternate artwork. Comparison does not stage artwork.
+
+Open the connection indicator and choose **Full preferences**. Under **Cover art**, choose **250 px**, **500 px**, **1200 px**, or **Original**. The preferred size applies to both cover checks and artwork retrieval. If the archive lacks that size, Picarr uses an available size and applies its normal image safety limits. The default is **500 px**. Provider credentials and service access are configured in the deployment environment.
+
 ## Matching, scripts and artwork
 
 Library search accepts Japanese dictionary readings in hiragana, katakana, and romaji alongside the original text. For example, `naitomea` and `ないとめあ` find `ナイトメア`. Unusual readings of names may work best with the original spelling.

@@ -106,7 +106,7 @@ def fetch(url, limit, types, contact):
     raise ValueError("Artwork provider returned too many redirects.")
 
 
-def manifest(release, contact):
+def manifest(release, contact, resolution="500"):
     content = fetch(
         f"{CAA_URL}/release/{release}", 600_000, {"application/json"}, contact
     )
@@ -119,10 +119,24 @@ def manifest(release, contact):
     for image in value["images"][:30]:
         if not isinstance(image, dict) or image.get("approved") is not True:
             continue
-        thumbnails = image.get("thumbnails")
+        thumbnails = image.get("thumbnails") or {}
         if not isinstance(thumbnails, dict):
             continue
-        url = thumbnails.get("500") or thumbnails.get("small")
+        available = {
+            "250": thumbnails.get("250"),
+            "500": thumbnails.get("500") or thumbnails.get("small"),
+            "1200": thumbnails.get("1200") or thumbnails.get("large"),
+            "original": image.get("image"),
+        }
+        order = {
+            "250": ("250", "500", "1200", "original"),
+            "500": ("500", "250", "1200", "original"),
+            "1200": ("1200", "500", "250", "original"),
+            "original": ("original", "1200", "500", "250"),
+        }
+        url = next(
+            (available[key] for key in order[resolution] if available[key]), None
+        )
         if not isinstance(url, str):
             continue
         # Older manifests sometimes use HTTP archive URLs for the same TLS endpoints.
@@ -141,6 +155,7 @@ def manifest(release, contact):
             {
                 "url": "https://" + url,
                 "label": label or ("Front" if image.get("front") else "Cover"),
+                "front": image.get("front") is True,
             }
         )
     return candidates[:6]

@@ -103,30 +103,84 @@ def assignment(scores):
     return {row - 1: column - 1 for column, row in enumerate(owner[1:], 1) if row}
 
 
+def exact_track(local, tracks, release_id):
+    tags = local["tags"]
+    if any(item != release_id for item in tags.get("musicbrainz_albumid") or []):
+        return None
+    track_ids = set(tags.get("musicbrainz_trackid") or [])
+    recordings = set(tags.get("musicbrainz_recordingid") or [])
+    if len(track_ids) > 1 or len(recordings) > 1:
+        return None
+    if not track_ids and (
+        not recordings or value(tags, "musicbrainz_albumid") != release_id
+    ):
+        return None
+    candidates = [
+        index
+        for index, track in enumerate(tracks)
+        if (not track_ids or value(track["tags"], "musicbrainz_trackid") in track_ids)
+        and (
+            not recordings
+            or value(track["tags"], "musicbrainz_recordingid") in recordings
+        )
+    ]
+    return candidates[0] if len(candidates) == 1 else None
+
+
 def compare_album(local, release, tracks, preferences):
     if not local or not tracks:
         return {
             "score": 0,
+            "ranking_score": 0,
             "compatibility": 0,
             "mapping": [],
             "ambiguous": 0,
             "unmatched": len(local),
+            "coverage": 0,
+            "missing": len(tracks),
+            "additional_copies": 0,
+            "reasons": [
+                "No local tracks or release tracks were available for comparison."
+            ],
         }
     scored = [[evidence(row, candidate) for candidate in tracks] for row in local]
     weights = [[score for score, _ in row] for row in scored]
+    exact = {
+        row: column
+        for row, item in enumerate(local)
+        if (column := exact_track(item, tracks, release["id"])) is not None
+    }
+    mapped_slots = set(exact.values())
+    remaining_rows = [row for row in range(len(local)) if row not in exact]
+    remaining_slots = [
+        column for column in range(len(tracks)) if column not in mapped_slots
+    ]
+    fuzzy = {}
+    if remaining_rows and remaining_slots:
+        matrix = [
+            [weights[row][column] for column in remaining_slots]
+            for row in remaining_rows
+        ]
+        fuzzy = {
+            remaining_rows[row]: remaining_slots[column]
+            for row, column in assignment(matrix).items()
+            if column < len(remaining_slots)
+        }
     mapping = []
     ambiguous = 0
-    for row, column in sorted(assignment(weights).items()):
-        if column >= len(tracks):
-            continue
+    for row, column in sorted((exact | fuzzy).items()):
         score, signals = scored[row][column]
-        if score < 0.72:
-            continue
-        if any(
-            other != column and abs(candidate - score) < 0.04
-            for other, candidate in enumerate(weights[row])
-        ):
-            ambiguous += 1
+        if row in exact:
+            score = 1
+            signals = signals | {"embedded_identity": 1}
+        else:
+            if score < preferences.get("minimum_track_compatibility", 72) / 100:
+                continue
+            if any(
+                other != column and abs(weights[row][other] - score) < 0.04
+                for other in remaining_slots
+            ):
+                ambiguous += 1
         mapping.append(
             {
                 "local": row,
@@ -135,6 +189,8 @@ def compare_album(local, release, tracks, preferences):
                 "evidence": signals,
             }
         )
+    occupied = {item["release_track"] for item in mapping}
+    additional_copies = len(mapping) - len(occupied)
     local_title = max(
         similarity(value(row["tags"], "album"), release["title"]) for row in local
     )
@@ -145,38 +201,56 @@ def compare_album(local, release, tracks, preferences):
     releases = {value(row["tags"], "musicbrainz_albumid") for row in local} - {""}
     coverage = len(mapping) / len(local)
     track_score = sum(item["score"] for item in mapping) / len(local)
+    perfect = (
+        len(mapping) == len(local)
+        and len(occupied) == len(tracks)
+        and local_title == album_artist == 1
+        and all(
+            item["local"] in exact or weights[item["local"]][item["release_track"]] == 1
+            for item in mapping
+        )
+    )
     compatibility = (
         track_score * 0.80
         + 0.08 * local_title
         + 0.05 * album_artist
-        + 0.07 * min(len(local), len(tracks)) / max(len(local), len(tracks))
+        + 0.07 * len(occupied) / max(len(tracks), len(local) - additional_copies)
     )
     if release["id"] in releases and len(releases) == 1:
         compatibility = min(1, compatibility + 0.09)
-    bonus = 0.015 * sum(
-        any(
-            normalize(option) in normalize(release.get(field) or "")
-            for option in preferences.get(key, [])
-        )
-        for field, key in (
-            ("country", "countries"),
-            ("format", "formats"),
-            ("status", "statuses"),
-        )
-    )
+    compatibility = 1.0 if perfect else min(0.994, compatibility)
+    bonus = 0.0
+    for key, candidates in (
+        ("countries", release.get("countries", [release.get("country")])),
+        ("formats", (release.get("format") or "").split(" / ")),
+        ("statuses", [release.get("status")]),
+        ("types", release.get("types", [])),
+    ):
+        choices = {normalize(candidate) for candidate in candidates if candidate}
+        for index, option in enumerate(preferences.get(key, [])):
+            if normalize(option) in choices:
+                bonus += 0.015 * (10 - index) / 10
+                break
     return {
         "score": round(min(1, compatibility + bonus), 3),
+        "ranking_score": round(compatibility + bonus, 5),
         "compatibility": round(compatibility, 3),
         "mapping": mapping,
         "ambiguous": ambiguous,
         "unmatched": len(local) - len(mapping),
         "coverage": round(coverage, 3),
-        "missing": len(tracks) - len(mapping),
+        "missing": len(tracks) - len(occupied),
+        "additional_copies": additional_copies,
         "reasons": [
             f"{len(mapping)} of {len(local)} local files assigned",
             f"{len(tracks)} release tracks",
             f"{track_score:.0%} track evidence",
         ]
+        + (
+            [f"{additional_copies} additional files share a verified release track"]
+            if additional_copies
+            else []
+        )
         + (["Existing release ID agrees"] if release["id"] in releases else [])
         + (["Configured edition preferences applied"] if bonus else []),
     }

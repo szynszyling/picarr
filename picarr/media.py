@@ -150,7 +150,9 @@ class Media:
             handler.state = handler.State.NORMAL
 
     def thumbnail(self, metadata):
-        for image in metadata.images:
+        for image in sorted(
+            metadata.images, key=lambda image: not image.is_front_image()
+        ):
             data = image.data
             if data is None or len(data) > 8_000_000:
                 continue
@@ -186,7 +188,7 @@ class Media:
             if not key.startswith("~")
         }, self.thumbnail(metadata)
 
-    def save_upload(self, data):
+    def save_upload(self, data, *, maximum=1200):
         source = QBuffer()
         source.setData(QByteArray(data))
         source.open(QIODevice.OpenModeFlag.ReadOnly)
@@ -198,9 +200,10 @@ class Media:
             or size.width() * size.height() > 8_000_000
         ):
             raise ValueError("Choose a JPEG or PNG with at most eight megapixels.")
-        reader.setScaledSize(
-            size.scaled(QSize(1200, 1200), Qt.AspectRatioMode.KeepAspectRatio)
-        )
+        if maximum and max(size.width(), size.height()) > maximum:
+            reader.setScaledSize(
+                size.scaled(QSize(maximum, maximum), Qt.AspectRatioMode.KeepAspectRatio)
+            )
         image = reader.read()
         output = QBuffer()
         output.open(QIODevice.OpenModeFlag.WriteOnly)

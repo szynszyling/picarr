@@ -8,7 +8,13 @@ import os
 import time
 from pathlib import Path
 
-from .albums import album_identity, album_key, refresh_album
+from .albums import (
+    album_identity,
+    indexed_album_key,
+    reconcile_exact_proposals,
+    reconcile_verified_editions,
+    refresh_album,
+)
 from .media import (
     DIR,
     directory,
@@ -19,6 +25,7 @@ from .media import (
     stamp,
 )
 from .providers import Providers
+from .settings import preferences as configured_preferences
 from .store import Problem, dump, normalize, uid
 
 LOGGER = logging.getLogger(__name__)
@@ -52,7 +59,20 @@ class Worker:
         self.roots = roots
         self.stopped = stopped
         self.providers = Providers(self)
+        from picard.config import get_config
+
+        naming = get_config().setting
         with store.connect(write=True) as db:
+            db.executemany(
+                "INSERT OR IGNORE INTO album_preferences VALUES (?,?)",
+                [
+                    (name, dump(bool(naming[key])))
+                    for name, key in (
+                        ("windows_names", "windows_compatibility"),
+                        ("ascii_names", "ascii_filenames"),
+                    )
+                ],
+            )
             db.execute(
                 "UPDATE jobs SET state='interrupted',updated=? WHERE state='running'",
                 (time.time(),),
@@ -69,6 +89,8 @@ class Worker:
                     "SET label=excluded.label,state='unknown'",
                     (root, label),
                 )
+            reconcile_verified_editions(db)
+            reconcile_exact_proposals(db)
 
     def checkpoint(self, job, progress=None):
         self.media.tagger.processEvents()
@@ -157,7 +179,7 @@ class Worker:
             tags.get(key, [""])[0]
             for key in ("title", "artist", "album", "albumartist")
         ]
-        key = album_key(row["root"], row["path"], tags)
+        key = indexed_album_key(db, row["root"], row["path"], tags)
         if keep_album and row["group_id"]:
             group = row["group_id"]
             if key:
@@ -369,6 +391,19 @@ class Worker:
                 refresh_album(db, group)
 
     def commit(self, job, payload):
+        from picard.config import get_config
+
+        with self.store.connect() as db:
+            id3v23 = configured_preferences(db)["id3_tag_version"] == "2.3"
+        config = get_config().setting
+        previous = config["write_id3v23"]
+        config["write_id3v23"] = id3v23
+        try:
+            return self.commit_files(job, payload)
+        finally:
+            config["write_id3v23"] = previous
+
+    def commit_files(self, job, payload):
         progress = {"written": 0, "failed": 0}
         for change in payload["changes"]:
             self.checkpoint(job, progress)

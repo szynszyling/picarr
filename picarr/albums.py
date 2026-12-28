@@ -24,6 +24,112 @@ def album_key(root, path, tags):
     ).hexdigest()
 
 
+def embedded_release(tags):
+    ids = {value.strip().lower() for value in tags.get("musicbrainz_albumid") or []}
+    if len(ids) == 1:
+        return next(iter(ids))
+    return None
+
+
+def edition_key(base, release):
+    return hashlib.sha256(dump([base, release]).encode()).hexdigest()
+
+
+def indexed_album_key(db, root, path, tags):
+    base = album_key(root, path, tags)
+    release = embedded_release(tags)
+    if base and release:
+        edition = edition_key(base, release)
+        if db.execute(
+            "SELECT 1 FROM album_keys WHERE identity=?", (edition,)
+        ).fetchone():
+            return edition
+    return base
+
+
+def split_verified_editions(db, album, verified):
+    """Split an existing group only when multiple embedded IDs were verified."""
+    members = {}
+    bases = set()
+    for row in db.execute(
+        "SELECT id,root,path,tags FROM files WHERE group_id=? AND state!='missing' ORDER BY id",
+        (album,),
+    ):
+        tags = json.loads(row["tags"])
+        base = album_key(row["root"], row["path"], tags)
+        bases.add(base)
+        release = embedded_release(tags)
+        if release in verified:
+            members.setdefault(release, []).append(row["id"])
+    if len(members) < 2 or len(bases) != 1 or None in bases:
+        return []
+    base = bases.pop()
+    keys = {release: edition_key(base, release) for release in members}
+    existing = {
+        release: row["album"]
+        for release, key in keys.items()
+        if (
+            row := db.execute(
+                "SELECT album FROM album_keys WHERE identity=?", (key,)
+            ).fetchone()
+        )
+    }
+    primary = next(
+        (release for release, group in existing.items() if group == album),
+        min(members, key=lambda release: (-len(members[release]), release)),
+    )
+    destinations = []
+    notice = dump(
+        {
+            "reasons": [
+                "This folder contained multiple verified MusicBrainz editions. Run Lookup for this edition."
+            ]
+        }
+    )
+    for release, files in members.items():
+        key = keys[release]
+        group = existing.get(release, album if release == primary else key)
+        db.execute("INSERT OR IGNORE INTO album_keys VALUES (?,?)", (key, group))
+        if group == album:
+            continue
+        db.executemany(
+            "UPDATE files SET group_id=? WHERE id=?", ((group, file) for file in files)
+        )
+        refresh_album(db, group)
+        db.execute(
+            "INSERT OR IGNORE INTO album_workspace SELECT workspace,?,selected FROM album_workspace WHERE album=?",
+            (group, album),
+        )
+        db.execute(
+            "INSERT OR IGNORE INTO album_policy SELECT ?,local_only FROM album_policy WHERE album=?",
+            (group, album),
+        )
+        db.execute(
+            "INSERT OR IGNORE INTO album_proposals SELECT workspace,?,job,'attention',? FROM album_proposals WHERE album=?",
+            (group, notice, album),
+        )
+        destinations.append(group)
+    if destinations:
+        refresh_album(db, album)
+        db.execute(
+            "UPDATE album_proposals SET state='attention',data=? WHERE album=?",
+            (notice, album),
+        )
+        db.execute("DELETE FROM album_audits WHERE album=?", (album,))
+    return destinations
+
+
+def reconcile_verified_editions(db):
+    audits = db.execute(
+        "SELECT album,json_extract(data,'$.audit.release_ids.verified_ids') AS ids FROM album_proposals "
+        "WHERE json_array_length(data,'$.audit.release_ids.verified_ids') > 1 "
+        "UNION SELECT album,json_extract(data,'$.release_ids.verified_ids') FROM album_audits "
+        "WHERE json_array_length(data,'$.release_ids.verified_ids') > 1"
+    ).fetchall()
+    for audit in audits:
+        split_verified_editions(db, audit["album"], set(json.loads(audit["ids"])))
+
+
 def album_identity(db, key):
     if not key:
         return None
@@ -197,3 +303,39 @@ def accept_proposal(db, workspace, album, saved):
         "UPDATE album_proposals SET state='accepted' WHERE workspace=? AND album=?",
         (workspace, album),
     )
+
+
+def auto_accept_proposal(db, workspace, album, saved):
+    if (
+        saved["state"] != "ready"
+        or saved["data"].get("summary", {}).get("compatibility") != 1
+    ):
+        return saved["state"]
+    db.execute("SAVEPOINT accept_perfect_album")
+    try:
+        accept_proposal(db, workspace, album, saved)
+    except Problem as exc:
+        db.execute("ROLLBACK TO accept_perfect_album")
+        db.execute(
+            "UPDATE album_proposals SET state='attention',data=? WHERE workspace=? AND album=?",
+            (dump(saved["data"] | {"reasons": [exc.message]}), workspace, album),
+        )
+        return "attention"
+    finally:
+        db.execute("RELEASE accept_perfect_album")
+    return "accepted"
+
+
+def reconcile_exact_proposals(db):
+    """Apply the exact-match policy to lookups saved by an earlier release."""
+    candidates = db.execute(
+        "SELECT workspace,album,data FROM album_proposals WHERE state='ready' "
+        "AND json_extract(data,'$.summary.compatibility')=1"
+    ).fetchall()
+    for candidate in candidates:
+        auto_accept_proposal(
+            db,
+            candidate["workspace"],
+            candidate["album"],
+            {"state": "ready", "data": json.loads(candidate["data"])},
+        )

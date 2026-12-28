@@ -179,7 +179,20 @@ class Store:
                 """)
                 migrate_album_index(db)
                 db.execute("PRAGMA user_version=11")
-            elif version != 11:
+                version = 11
+            if version == 11:
+                db.executescript("""
+                    BEGIN IMMEDIATE;
+                    CREATE TABLE album_audits(
+                        workspace TEXT NOT NULL REFERENCES workspaces(id),
+                        album TEXT NOT NULL,
+                        data TEXT NOT NULL,
+                        PRIMARY KEY(workspace,album)
+                    );
+                    PRAGMA user_version=12;
+                    COMMIT;
+                """)
+            elif version != 12:
                 raise RuntimeError(f"Unsupported index schema {version}")
 
     @contextlib.contextmanager

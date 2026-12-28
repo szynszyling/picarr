@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 import base64
+import copy
 import json
 import os
 import re
@@ -13,6 +14,7 @@ from types import SimpleNamespace
 from picard.cluster import Cluster
 from picard.config import get_config
 from picard.mbjson import (
+    countries_from_node,
     medium_to_metadata,
     recording_to_metadata,
     release_to_metadata,
@@ -27,9 +29,17 @@ from picard.webservice.api_helpers.musicbrainz import (
 
 from . import cover_archive
 from .album_match import compare_album, value
-from .albums import album_members, proposal_conflict
-from .http import MBID, ids, require, tags
+from .albums import (
+    album_members,
+    auto_accept_proposal,
+    proposal_conflict,
+    split_verified_editions,
+)
+from .http import MBID, ids, musicbrainz_tag_patch, require, tags
 from .media import directory, opened, safe_relative, stamp
+from .release_audit import compare_covers
+from .release_audit import release_ids as audit_release_ids
+from .settings import preferences as configured_preferences
 from .store import Problem, Store, dump, uid
 
 
@@ -62,11 +72,11 @@ def enqueue_request(db, data):
         payload.update(query=query, entity=entity)
     if action in {"lookup", "cluster", "fingerprint"} or data.get("files"):
         payload["files"] = ids(data.get("files"))
-    if action in {"lookup", "fingerprint"}:
+    if action != "cluster" and payload.get("files"):
         payload["files"] = [
             file_id
             for file_id in payload["files"]
-            if not Store.file(db, file_id)["local_only"]
+            if file_lookup_enabled(db, Store.file(db, file_id))
         ]
         require(payload["files"], "The selection contains only local-only files.")
     if action == "lookup" and data.get("album_context") is True:
@@ -81,6 +91,16 @@ def enqueue_request(db, data):
         )
         payload.update(workspace=workspace, revision=revision)
     return Store.enqueue(db, "matches", payload)
+
+
+def file_lookup_enabled(db, row):
+    return (
+        not row["local_only"]
+        and not db.execute(
+            "SELECT 1 FROM album_policy WHERE album=? AND local_only=1",
+            (row["group_id"],),
+        ).fetchone()
+    )
 
 
 def cached_metadata(row, *, pending=False):
@@ -151,7 +171,8 @@ def suggest_tracks(observed, candidates):
     return suggestions, notices
 
 
-SCRIPT_WALL_SECONDS = 15
+RELEASE_INCLUDES = "recordings+artist-credits+labels+release-groups"
+SCRIPT_WALL_SECONDS = 60
 
 
 class Providers:
@@ -169,11 +190,17 @@ class Providers:
             return json.loads(cached["body"])
         returned = []
 
-        def receive(document, _reply, error):
-            returned.append((document, error))
+        def receive(document, reply, error):
+            status = (
+                self.tagger.webservice.http_response_code(reply)
+                if reply is not None and error
+                else None
+            )
+            returned.append((document, error, status))
 
         request = submit(receive)
-        deadline = time.monotonic() + 20
+        with self.worker.store.connect() as db:
+            deadline = time.monotonic() + configured_preferences(db)["request_timeout"]
         try:
             while not returned:
                 self.worker.checkpoint(job)
@@ -185,7 +212,11 @@ class Providers:
         finally:
             if not returned:
                 self.tagger.webservice.abort_task(request)
-        document, error = returned[0]
+        document, error, status = returned[0]
+        if status in {429, 503}:
+            raise ValueError(
+                f"Metadata provider temporarily unavailable (HTTP {status}). Retry later."
+            )
         if error or not isinstance(document, (dict, bytes)):
             raise ValueError("Metadata provider did not return a usable response.")
         response = json.loads(document) if isinstance(document, bytes) else document
@@ -231,9 +262,10 @@ class Providers:
             self.worker.checkpoint(job)
             context = cached_metadata(row, pending=not naming)
             items.append({"tags": visible_tags(context), "duration": context.length})
-        settings = get_config().setting
-        naming_settings = (
-            {
+        naming_settings = {}
+        if naming:
+            settings = get_config().setting
+            naming_settings = {
                 key: settings[key]
                 for key in (
                     "windows_compatibility",
@@ -243,9 +275,12 @@ class Providers:
                     "replace_spaces_with_underscores",
                 )
             }
-            if naming
-            else {}
-        )
+            with self.worker.store.connect() as db:
+                prefs = configured_preferences(db)
+            naming_settings.update(
+                windows_compatibility=prefs["windows_names"],
+                ascii_filenames=prefs["ascii_names"],
+            )
         data = dump(
             {
                 "script": script,
@@ -254,32 +289,33 @@ class Providers:
                 "settings": naming_settings,
             }
         ).encode()
-        with (
-            tempfile.TemporaryFile() as output,
-            subprocess.Popen(
+        with tempfile.TemporaryFile() as request, tempfile.TemporaryFile() as output:
+            # Give the child the complete request even if it starts reading after a poll.
+            request.write(data)
+            request.seek(0)
+            with subprocess.Popen(
                 [sys.executable, "-m", "picarr.script_runner"],
-                stdin=subprocess.PIPE,
+                stdin=request,
                 stdout=output,
-            ) as process,
-        ):
-            deadline = time.monotonic() + SCRIPT_WALL_SECONDS
-            try:
-                request = data
-                while True:
-                    self.worker.checkpoint(job)
-                    if time.monotonic() >= deadline:
-                        raise ValueError(
-                            "Script preview exceeded its execution deadline."
-                        )
-                    try:
-                        process.communicate(request, timeout=0.2)
-                        break
-                    except subprocess.TimeoutExpired:
-                        request = None
-            finally:
-                if process.poll() is None:
-                    process.kill()
-                    process.wait()
+            ) as process:
+                deadline = time.monotonic() + SCRIPT_WALL_SECONDS
+                try:
+                    while True:
+                        self.worker.checkpoint(job)
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            raise ValueError(
+                                "Script preview exceeded its execution deadline."
+                            )
+                        try:
+                            process.wait(timeout=min(remaining, 0.2))
+                            break
+                        except subprocess.TimeoutExpired:
+                            continue
+                finally:
+                    if process.poll() is None:
+                        process.kill()
+                        process.wait()
             if process.returncode:
                 raise ValueError(
                     "Script preview exceeded its resource limits or the evaluator exited."
@@ -399,7 +435,9 @@ class Providers:
             or not all(32 <= ord(ch) < 127 for ch in contact)
         ):
             raise ValueError("Set PICARR_CONTACT to use Cover Art Archive.")
-        key = dump(["cover-art", payload["release"]])
+        with self.worker.store.connect() as db:
+            resolution = configured_preferences(db)["cover_resolution"]
+        key = dump(["cover-art", payload["release"], resolution])
         with self.worker.store.connect() as db:
             cached = db.execute(
                 "SELECT body FROM provider_cache WHERE key=? AND expires>?",
@@ -415,7 +453,7 @@ class Providers:
                 self.worker.checkpoint(job, {"covers": candidates, "file": payload})
                 return
         try:
-            entries = cover_archive.manifest(payload["release"], contact)
+            entries = self.cover_manifest(payload["release"], contact, resolution)
         except (OSError, TypeError):
             raise ValueError("Cover Art Archive is unavailable.") from None
         candidates = []
@@ -427,7 +465,10 @@ class Providers:
                     item["url"], 2_000_000, {"image/jpeg", "image/png"}, contact
                 )
                 if content is not None:
-                    digest = self.worker.media.save_upload(content)
+                    digest = self.worker.media.save_upload(
+                        content,
+                        maximum=int(resolution) if resolution != "original" else None,
+                    )
                     candidates.append({"digest": digest, "label": item["label"]})
             except (OSError, ValueError):
                 errors += 1
@@ -519,6 +560,9 @@ class Providers:
         action = payload["action"]
         with self.worker.store.connect() as db:
             rows = [Store.file(db, file) for file in payload.get("files", [])]
+            if action != "cluster" and rows:
+                rows = [row for row in rows if file_lookup_enabled(db, row)]
+                require(rows, "The selection contains only locally managed files.")
         if action == "cluster":
             self.cluster(payload, rows)
             return
@@ -527,18 +571,17 @@ class Providers:
             return
         if action in {"release", "recording"}:
             include = (
-                "recordings+artist-credits+labels+release-groups"
-                if action == "release"
-                else "artist-credits+isrcs"
+                RELEASE_INCLUDES if action == "release" else "artist-credits+isrcs"
             )
             response = self.musicbrainz(
                 job, f"/{action}/{payload['mbid']}", {"inc": include}
             )
-            candidates = (
-                release_tracks(response)
-                if action == "release"
-                else [recording_candidate(response)]
-            )
+            if action == "release":
+                with self.worker.store.connect() as db:
+                    countries = configured_preferences(db).get("countries", [])
+                candidates = release_tracks(response, countries)
+            else:
+                candidates = [recording_candidate(response)]
             local = [
                 {
                     "id": row["id"],
@@ -585,24 +628,156 @@ class Providers:
 
     def album_lookup(self, job, payload):
         workspace = payload["workspace"]
-        counts = {"ready": 0, "attention": 0, "local": 0, "processed": 0}
-        for album in payload["albums"]:
+        counts = {"accepted": 0, "ready": 0, "attention": 0, "local": 0, "processed": 0}
+        pending = list(payload["albums"])
+        for position, album in enumerate(pending):
             self.worker.checkpoint(job, counts)
             try:
                 state, data = self.lookup_album(job, album, payload)
             except (ValueError, Problem) as exc:
                 state, data = "attention", {"reasons": [str(exc)]}
-            with self.worker.store.connect(write=True) as db:
-                db.execute(
-                    "INSERT INTO album_proposals VALUES (?,?,?,?,?) "
-                    "ON CONFLICT(workspace,album) DO UPDATE SET state=excluded.state,data=excluded.data "
-                    "WHERE album_proposals.job=excluded.job",
-                    (workspace, album, job, state, dump(data)),
-                )
+            verified = (
+                data.get("audit", {}).get("release_ids", {}).get("verified_ids", [])
+            )
+            if len(verified) > 1 and not payload.get("release"):
+                with self.worker.store.connect(write=True) as db:
+                    current = db.execute(
+                        "SELECT 1 FROM album_proposals WHERE workspace=? AND album=? AND job=?",
+                        (workspace, album, job),
+                    ).fetchone()
+                    split = (
+                        split_verified_editions(db, album, set(verified))
+                        if current
+                        else []
+                    )
+                    if split:
+                        db.executemany(
+                            "INSERT OR REPLACE INTO album_proposals VALUES (?,?,?,'queued','{}')",
+                            ((workspace, group, job) for group in [album, *split]),
+                        )
+                        pending.extend(
+                            group
+                            for group in [album, *split]
+                            if group not in pending[position + 1 :]
+                        )
+                        db.execute(
+                            "UPDATE jobs SET payload=json_set(payload,'$.albums',json(?)) WHERE id=?",
+                            (dump(list(dict.fromkeys(pending))), job),
+                        )
+                if split:
+                    continue
+            state = self.save_album_proposal(
+                job, workspace, album, state, data, queued=True
+            )
             counts[state] += 1
             counts["processed"] += 1
             self.worker.checkpoint(job, counts)
         return "partial" if counts["attention"] else "done"
+
+    def save_album_proposal(self, job, workspace, album, state, data, *, queued=False):
+        with self.worker.store.connect(write=True) as db:
+            cursor = db.execute(
+                "INSERT INTO album_proposals VALUES (?,?,?,?,?) "
+                "ON CONFLICT(workspace,album) DO UPDATE SET "
+                "job=excluded.job,state=excluded.state,data=excluded.data "
+                + ("WHERE album_proposals.job=excluded.job" if queued else ""),
+                (workspace, album, job, state, dump(data)),
+            )
+            if cursor.rowcount:
+                if data.get("audit"):
+                    db.execute(
+                        "DELETE FROM album_audits WHERE workspace=? AND album=?",
+                        (workspace, album),
+                    )
+                return auto_accept_proposal(
+                    db, workspace, album, {"state": state, "data": data}
+                )
+        return state
+
+    def audit_release(
+        self, job, rows, expected, verified=(), *, has_cover=None, preferences=None
+    ):
+        preferences = preferences or {}
+        identifiers = audit_release_ids(rows, expected, verified)
+        reference, notice = None, None
+        if not expected:
+            notice = "Select or tag a release before checking reference artwork."
+        elif has_cover is False:
+            notice = "MusicBrainz reports no front cover for this release."
+        else:
+            try:
+                reference = self.front_cover_reference(
+                    job, expected, preferences.get("cover_resolution", "500")
+                )
+                if reference is None:
+                    notice = "Cover Art Archive has no approved front cover for this release."
+            except (OSError, ValueError, TypeError) as exc:
+                notice = (
+                    str(exc)
+                    if isinstance(exc, ValueError)
+                    else "Cover Art Archive is unavailable."
+                )
+        return {
+            "release_ids": identifiers,
+            "covers": compare_covers(
+                rows,
+                self.worker.media.artwork,
+                reference,
+                tolerance=preferences.get("cover_tolerance", 9) / 100,
+                unavailable=notice,
+            ),
+        }
+
+    @staticmethod
+    def cover_manifest(release, contact, resolution):
+        if resolution == "500":
+            return cover_archive.manifest(release, contact)
+        return cover_archive.manifest(release, contact, resolution)
+
+    def front_cover_reference(self, job, release, resolution):
+        key = dump(["cover-front", release, resolution])
+        with self.worker.store.connect() as db:
+            cached = db.execute(
+                "SELECT body FROM provider_cache WHERE key=? AND expires>?",
+                (key, time.time()),
+            ).fetchone()
+        if cached:
+            digest = json.loads(cached["body"])
+            if not digest or (self.worker.media.artwork / f"{digest}.jpg").is_file():
+                return digest
+        contact = os.environ.get("PICARR_CONTACT", "")
+        if (
+            not contact
+            or not contact.isascii()
+            or not all(32 <= ord(ch) < 127 for ch in contact)
+        ):
+            raise ValueError(
+                "Configure PICARR_CONTACT to compare artwork with Cover Art Archive."
+            )
+        front = next(
+            (
+                entry
+                for entry in self.cover_manifest(release, contact, resolution)
+                if entry.get("front") or "front" in entry["label"].casefold()
+            ),
+            None,
+        )
+        digest = None
+        if front:
+            self.worker.checkpoint(job)
+            image = cover_archive.fetch(
+                front["url"], 2_000_000, {"image/jpeg", "image/png"}, contact
+            )
+            if image is not None:
+                digest = self.worker.media.save_upload(
+                    image, maximum=int(resolution) if resolution != "original" else None
+                )
+        with self.worker.store.connect(write=True) as db:
+            db.execute(
+                "INSERT OR REPLACE INTO provider_cache VALUES (?,?,?)",
+                (key, dump(digest), time.time() + 86400),
+            )
+        return digest
 
     def lookup_album(self, job, album, payload):
         with self.worker.store.connect() as db:
@@ -613,6 +788,8 @@ class Providers:
             policy = db.execute(
                 "SELECT local_only FROM album_policy WHERE album=?", (album,)
             ).fetchone()
+            preferences = configured_preferences(db) | payload.get("preferences", {})
+            preserve = set(preferences["preserve_tags"])
             artist_rules = {
                 row["key"].removeprefix("artist:"): json.loads(row["value"])
                 for row in db.execute(
@@ -624,22 +801,34 @@ class Providers:
         data = {"album": dict(indexed)}
         if (policy and policy["local_only"]) or all(row["local_only"] for row in rows):
             return "local", data
-        local = [row | {"tags": json.loads(row["tags"])} for row in rows]
-        release_ids = {value(row["tags"], "musicbrainz_albumid") for row in local}
-        release_ids = {key for key in release_ids if MBID.fullmatch(key)}
+        local = [
+            row | {"tags": json.loads(row["tags"])}
+            for row in rows
+            if not row["local_only"]
+        ]
+        embedded = audit_release_ids(local)
+        release_ids = {key for file in embedded["files"] for key in file["ids"]}
+        data["audit"] = {"release_ids": embedded}
         forced = payload.get("release")
         candidate_ids = (
             [forced]
             if forced
             else sorted(release_ids) + payload.get("candidate_releases", [])
         )
+        request_errors = []
         if not forced:
             search = {"release": indexed["title"]}
             if indexed["artist"] and indexed["artist"] != "Various Artists":
                 search["artist"] = indexed["artist"]
-            found = self.musicbrainz(
-                job, "/release", {"query": build_lucene_query(search), "limit": "15"}
-            )
+            try:
+                found = self.musicbrainz(
+                    job,
+                    "/release",
+                    {"query": build_lucene_query(search), "limit": "15"},
+                )
+            except ValueError as exc:
+                request_errors.append(str(exc))
+                found = {}
             # Search relevance supplies candidates. Compatibility is determined below.
             candidates = sorted(
                 found.get("releases", []),
@@ -656,38 +845,92 @@ class Providers:
         ranked = []
         for candidate in list(dict.fromkeys(candidate_ids))[:8]:
             self.worker.checkpoint(job)
-            release = self.musicbrainz(
-                job,
-                f"/release/{candidate}",
-                {"inc": "recordings+artist-credits+labels+release-groups"},
-            )
-            tracks = release_tracks(release)
-            details = summary(release, "release")
-            details["format"] = " / ".join(
-                dict.fromkeys(
-                    medium["format"]
-                    for medium in release.get("media", [])
-                    if medium.get("format")
+            try:
+                release = self.musicbrainz(
+                    job,
+                    f"/release/{candidate}",
+                    {"inc": RELEASE_INCLUDES},
                 )
-            )
-            details["status"] = release.get("status")
-            details["group"] = (release.get("release-group") or {}).get("id")
-            details["has_cover"] = bool(
-                (release.get("cover-art-archive") or {}).get("front")
-            )
-            fit = compare_album(local, details, tracks, payload.get("preferences", {}))
+                if release.get("id") != candidate:
+                    raise ValueError(
+                        "MusicBrainz returned a different release ID than requested."
+                    )
+                tracks = release_tracks(release, preferences.get("countries", []))
+                details = summary(release, "release")
+                details["format"] = " / ".join(
+                    dict.fromkeys(
+                        medium["format"]
+                        for medium in release.get("media", [])
+                        if medium.get("format")
+                    )
+                )
+                details["status"] = release.get("status")
+                group = release.get("release-group") or {}
+                details["group"] = group.get("id")
+                details["types"] = [
+                    group.get("primary-type"),
+                    *(group.get("secondary-types") or []),
+                ]
+                details["countries"] = sorted(release_countries(release))
+                details["country"] = preferred_release_country(
+                    release, preferences.get("countries", [])
+                )
+                details["has_cover"] = bool(
+                    (release.get("cover-art-archive") or {}).get("front")
+                )
+            except ValueError as exc:
+                request_errors.append(str(exc))
+                continue
+            except (AttributeError, KeyError, TypeError):
+                request_errors.append(
+                    "MusicBrainz returned incomplete metadata for a candidate release."
+                )
+                continue
+            fit = compare_album(local, details, tracks, preferences)
             ranked.append((details, fit, tracks))
-        ranked.sort(key=lambda result: result[1]["score"], reverse=True)
+        ranked.sort(key=lambda result: result[1]["ranking_score"], reverse=True)
         if not ranked:
+            data["audit"] = self.audit_release(job, local, None)
             return "attention", data | {
-                "reasons": ["MusicBrainz returned no suitable releases."]
+                "reasons": list(dict.fromkeys(request_errors))
+                or ["MusicBrainz returned no suitable releases."]
             }
         selected, best, tracks = ranked[0]
+        verified = {entry[0]["id"] for entry in ranked}
+        if forced:
+            for embedded_id in sorted(release_ids - verified)[:8]:
+                try:
+                    detail = self.musicbrainz(
+                        job,
+                        f"/release/{embedded_id}",
+                        {"inc": RELEASE_INCLUDES},
+                    )
+                    if detail.get("id") == embedded_id:
+                        verified.add(embedded_id)
+                except ValueError:
+                    continue
+        data["audit"] = self.audit_release(
+            job,
+            local,
+            selected["id"],
+            verified,
+            has_cover=selected["has_cover"],
+            preferences=preferences,
+        )
         comparable = ranked[1][1] if len(ranked) > 1 else None
-        reasons = []
+        reasons = list(dict.fromkeys(request_errors))
         if len(release_ids) > 1 and not forced:
             reasons.append("Local files contain contradictory MusicBrainz release IDs.")
-        if best["compatibility"] < 0.79 or best["unmatched"]:
+        if data["audit"]["release_ids"]["counts"].get("invalid") and not forced:
+            reasons.append("Some embedded MusicBrainz release IDs are invalid.")
+        if data["audit"]["release_ids"]["counts"].get("different") and not forced:
+            reasons.append(
+                "The leading MusicBrainz candidate disagrees with an embedded release ID."
+            )
+        if (
+            best["compatibility"] < preferences.get("minimum_compatibility", 79) / 100
+            or best["unmatched"]
+        ):
             reasons.append(
                 "Track evidence is insufficient to map every local file confidently."
             )
@@ -695,7 +938,8 @@ class Providers:
             reasons.append("Some local files have similarly strong track assignments.")
         if (
             comparable
-            and abs(best["score"] - comparable["score"]) <= 0.035
+            and abs(best["ranking_score"] - comparable["ranking_score"])
+            <= preferences.get("ambiguity_margin", 3.5) / 100
             and not forced
         ):
             reasons.append("Multiple releases are similarly compatible.")
@@ -703,11 +947,13 @@ class Providers:
         for match in best["mapping"]:
             row = local[match["local"]]
             candidate = tracks[match["release_track"]]
-            protected = set(json.loads(row["protected_tags"]))
+            protected = set(json.loads(row["protected_tags"])) | preserve
             patch = {
                 key: values
-                for key, values in candidate["tags"].items()
-                if key not in protected and row["tags"].get(key) != values
+                for key, values in musicbrainz_tag_patch(
+                    candidate["tags"], protected
+                ).items()
+                if row["tags"].get(key) != values
             }
             conflict = proposal_conflict(row, patch)
             changes.append(
@@ -723,9 +969,16 @@ class Providers:
                     "conflict": bool(conflict),
                 }
             )
-        self.apply_album_pipeline(
-            job, local, changes, payload.get("preferences", {}), artist_rules
-        )
+        if preferences.get("tag_scripts") or artist_rules:
+            processed = copy.deepcopy(changes)
+            try:
+                self.apply_album_pipeline(
+                    job, local, processed, preferences, artist_rules
+                )
+            except (ValueError, Problem) as exc:
+                reasons.append(f"Could not finish album tagging: {exc}")
+            else:
+                changes = processed
         conflict_count = sum(change["conflict"] for change in changes)
         matching_reasons = list(reasons)
         if conflict_count:
@@ -740,7 +993,7 @@ class Providers:
             ],
             "files": [
                 {key: row[key] for key in ("id", "revision", "edit_revision")}
-                for row in local
+                for row in rows
             ],
             "changes": changes,
             "summary": {
@@ -750,6 +1003,7 @@ class Providers:
                     "unmatched",
                     "coverage",
                     "missing",
+                    "additional_copies",
                     "ambiguous",
                 )
             }
@@ -779,7 +1033,9 @@ class Providers:
             results = [{"patch": {}} for _ in contexts]
         for change, result, context in zip(changes, results, contexts):
             row = source[change["id"]]
-            protected = set(json.loads(row["protected_tags"]))
+            protected = set(json.loads(row["protected_tags"])) | set(
+                preferences["preserve_tags"]
+            )
             values = json.loads(context["tags"])
             values.update(tags(result["patch"]))
             for field, identifier in (
@@ -823,7 +1079,7 @@ class Providers:
             except ValueError:
                 raise ValueError("Choose a valid JPEG or PNG front cover.") from None
         refreshed_releases = set()
-        if operation == "refresh":
+        if operation in {"refresh", "audit"}:
             with self.worker.store.connect() as db:
                 pref = {
                     row["key"]: json.loads(row["value"])
@@ -846,7 +1102,12 @@ class Providers:
                 local_only = (policy and policy["local_only"]) or all(
                     row["local_only"] for row in rows
                 )
-                if local_only and operation in {"refresh", "identify"}:
+                if local_only and operation in {
+                    "refresh",
+                    "identify",
+                    "audit",
+                    "artwork",
+                }:
                     raise ValueError("This album is managed locally.")
                 files = [row["id"] for row in rows]
                 release = self.album_release(rows, saved)
@@ -859,9 +1120,7 @@ class Providers:
                                     dump(
                                         [
                                             f"/release/{release}",
-                                            {
-                                                "inc": "recordings+artist-credits+labels+release-groups"
-                                            },
+                                            {"inc": RELEASE_INCLUDES},
                                         ]
                                     ),
                                 ),
@@ -870,14 +1129,41 @@ class Providers:
                     status, result = self.lookup_album(
                         job, album, {"release": release, "preferences": pref}
                     )
-                    with self.worker.store.connect(write=True) as db:
-                        db.execute(
-                            "INSERT OR REPLACE INTO album_proposals VALUES (?,?,?,?,?)",
-                            (workspace, album, job, status, dump(result)),
-                        )
+                    status = self.save_album_proposal(
+                        job, workspace, album, status, result
+                    )
                     if status == "attention":
                         raise ValueError(" ".join(result["reasons"]))
                     result = {"fields": result["summary"]["fields"]}
+                elif operation == "audit":
+                    rows = [row for row in rows if not row["local_only"]]
+                    local_ids = {
+                        key
+                        for file in audit_release_ids(rows)["files"]
+                        for key in file["ids"]
+                    }
+                    verified = set()
+                    for mbid in sorted(local_ids | ({release} if release else set()))[
+                        :8
+                    ]:
+                        try:
+                            detail = self.musicbrainz(
+                                job,
+                                f"/release/{mbid}",
+                                {"inc": RELEASE_INCLUDES},
+                            )
+                            if detail.get("id") == mbid:
+                                verified.add(mbid)
+                        except ValueError:
+                            continue
+                    result = self.audit_release(
+                        job, rows, release, verified, preferences=pref
+                    )
+                    with self.worker.store.connect(write=True) as db:
+                        db.execute(
+                            "INSERT OR REPLACE INTO album_audits VALUES (?,?,?)",
+                            (workspace, album, dump(result)),
+                        )
                 elif operation == "identify":
                     row = next(
                         (
@@ -910,11 +1196,9 @@ class Providers:
                             outcome, data = self.lookup_album(
                                 job, album, {"candidate_releases": release_candidates}
                             )
-                            with self.worker.store.connect(write=True) as db:
-                                db.execute(
-                                    "INSERT OR REPLACE INTO album_proposals VALUES (?,?,?,?,?)",
-                                    (workspace, album, job, outcome, dump(data)),
-                                )
+                            outcome = self.save_album_proposal(
+                                job, workspace, album, outcome, data
+                            )
                             if outcome == "attention":
                                 raise ValueError(" ".join(data["reasons"]))
                 elif operation in {"artwork", "upload"}:
@@ -1156,11 +1440,11 @@ def summary(item, entity):
         "count": item.get("track-count"),
         "score": item.get("score"),
         "label": ", ".join(
-            entry.get("label", {}).get("name", "")
-            for entry in item.get("label-info", [])
+            (entry.get("label") or {}).get("name") or ""
+            for entry in item.get("label-info") or []
         ),
         "catalogue": ", ".join(
-            entry.get("catalog-number") or "" for entry in item.get("label-info", [])
+            entry.get("catalog-number") or "" for entry in item.get("label-info") or []
         ),
         "description": item.get("disambiguation", ""),
     }
@@ -1176,9 +1460,26 @@ def recording_candidate(response):
     }
 
 
-def release_tracks(response):
+def release_countries(release):
+    return set(countries_from_node(release)) | (
+        {release["country"]} if release.get("country") else set()
+    )
+
+
+def preferred_release_country(release, preferences):
+    countries = release_countries(release)
+    return next(
+        (country.upper() for country in preferences if country.upper() in countries),
+        release.get("country"),
+    )
+
+
+def release_tracks(response, preferred_countries=()):
     release = Metadata()
     release_to_metadata(response, release)
+    country = preferred_release_country(response, preferred_countries)
+    if country:
+        release["releasecountry"] = country
     media = response.get("media", [])
     result = []
     for medium in media:

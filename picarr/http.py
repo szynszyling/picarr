@@ -13,6 +13,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
+from picard.const import (
+    RELEASE_FORMATS,
+    RELEASE_PRIMARY_GROUPS,
+    RELEASE_SECONDARY_GROUPS,
+    RELEASE_STATUS,
+)
+from picard.const.countries import RELEASE_COUNTRIES
 from picard.script.parser import ScriptParser
 
 from .albums import (
@@ -23,6 +30,7 @@ from .albums import (
     proposal_conflict,
 )
 from .backup import backup
+from .settings import preferences as configured_preferences
 from .store import Problem, Store, dump, normalize, tags_writable, uid
 
 LOGGER = logging.getLogger(__name__)
@@ -32,6 +40,49 @@ ID = re.compile(r"[0-9a-f]{32}")
 TAG = re.compile(r"[^\x00-\x1f\x7f=~]{1,100}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 MBID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+
+
+# Compare the current indexed tags with the saved proposal, even after a commit.
+ALBUM_LOOKUP_ENABLED = """
+    NOT EXISTS (SELECT 1 FROM album_policy WHERE album=albums.id AND local_only=1)
+"""
+ALBUM_TAG_DIFF = """
+    EXISTS (
+        SELECT 1
+        FROM album_proposals AS match
+        WHERE match.workspace={workspace} AND match.album=albums.id
+        AND match.state IN ('ready','accepted')
+        AND EXISTS (
+            SELECT 1 FROM json_each(match.data, '$.changes') AS change
+            JOIN files AS file ON file.id=json_extract(change.value,'$.id')
+            JOIN json_each(change.value, '$.patch') AS proposed
+            WHERE file.group_id=albums.id AND file.state!='missing' AND file.local_only=0
+            AND proposed.value IS NOT (
+                SELECT tag.value FROM json_each(file.tags) AS tag WHERE tag.key=proposed.key
+            )
+        )
+    )
+"""
+ALBUM_COVER_DIFF = """
+    EXISTS (
+        SELECT 1
+        FROM album_proposals AS match
+        LEFT JOIN album_audits AS audit ON audit.album=match.album AND audit.workspace=match.workspace
+        WHERE match.workspace={workspace} AND match.album=albums.id
+        AND match.state IN ('ready','accepted')
+        AND EXISTS (
+            SELECT 1
+            FROM json_each(COALESCE(audit.data,json_extract(match.data,'$.audit')), '$.covers.files') AS cover
+            JOIN files AS file ON file.id=json_extract(cover.value,'$.file')
+            WHERE file.group_id=albums.id AND file.state!='missing' AND file.local_only=0
+            AND json_extract(cover.value,'$.state')='different'
+            AND file.art=json_extract(cover.value,'$.embedded')
+        )
+    )
+"""
+ALBUM_MUSICBRAINZ_DIFF = (
+    f"({ALBUM_LOOKUP_ENABLED} AND ({ALBUM_TAG_DIFF} OR {ALBUM_COVER_DIFF}))"
+)
 
 
 def require(condition, message):
@@ -96,6 +147,17 @@ def tags(value):
                 "Invalid tag value.",
             )
     return value
+
+
+def musicbrainz_tag_patch(source, protected):
+    patch = {}
+    for key, values in source.items():
+        if key in protected:
+            continue
+        populated = [value for value in values or [] if value.strip()]
+        if populated:
+            patch[key] = populated
+    return patch
 
 
 class Server(ThreadingHTTPServer):
@@ -241,7 +303,7 @@ class Handler(BaseHTTPRequestHandler):
             if parts.path == "/api/v1/health" and self.command == "GET":
                 with self.server.store.connect() as db:
                     db.execute("SELECT id FROM roots LIMIT 1").fetchone()
-                self.reply({"status": "ready", "schema": 11})
+                self.reply({"status": "ready", "schema": 12})
                 return
             self.authenticate()
             if self.command == "GET" and re.fullmatch(
@@ -250,6 +312,13 @@ class Handler(BaseHTTPRequestHandler):
                 asset = STATIC / parts.path.lstrip("/")
                 if asset.is_file():
                     self.reply(asset.read_bytes(), mime="font/woff2")
+                    return
+            if self.command == "GET" and re.fullmatch(
+                r"/picard-icons/[a-z0-9-]+\.png", parts.path
+            ):
+                asset = STATIC / parts.path.lstrip("/")
+                if asset.is_file():
+                    self.reply(asset.read_bytes(), mime="image/png")
                     return
             if self.command == "GET" and parts.path in {
                 "/",
@@ -377,6 +446,50 @@ class Handler(BaseHTTPRequestHandler):
             ),
         }
         with self.server.store.connect() as db:
+            if route == ["settings"]:
+                import os
+
+                return {
+                    "preferences": configured_preferences(db),
+                    "musicbrainz_configured": bool(os.environ.get("PICARR_CONTACT")),
+                    "acoustid_configured": bool(
+                        os.environ.get("PICARR_ACOUSTID_KEY_FILE")
+                        or os.environ.get("PICARR_ACOUSTID_KEY")
+                    ),
+                    "password_required": bool(self.server.password),
+                    "artist_rules": [
+                        json.loads(row["value"])
+                        for row in db.execute(
+                            "SELECT value FROM album_preferences WHERE key LIKE 'artist:%' ORDER BY key"
+                        )
+                    ],
+                }
+            if len(route) == 2 and route[0] == "cached-release-tracks":
+                from .providers import RELEASE_INCLUDES, release_tracks
+
+                require(MBID.fullmatch(route[1]), "Enter a MusicBrainz release ID.")
+                cached = db.execute(
+                    "SELECT body FROM provider_cache WHERE key=? AND expires>?",
+                    (
+                        dump([f"/release/{route[1]}", {"inc": RELEASE_INCLUDES}]),
+                        time.time(),
+                    ),
+                ).fetchone()
+                return {
+                    "tracks": release_tracks(
+                        json.loads(cached["body"]),
+                        configured_preferences(db).get("countries", []),
+                    )
+                    if cached
+                    else None
+                }
+            if route == ["release-preference-options"]:
+                return {
+                    "countries": RELEASE_COUNTRIES,
+                    "formats": RELEASE_FORMATS,
+                    "types": RELEASE_PRIMARY_GROUPS | RELEASE_SECONDARY_GROUPS,
+                    "statuses": RELEASE_STATUS,
+                }
             if route == ["album-preferences"]:
                 return {
                     row["key"]: json.loads(row["value"])
@@ -388,6 +501,10 @@ class Handler(BaseHTTPRequestHandler):
                     "SELECT albums.id,albums.title,albums.artist,albums.art,albums.count,"
                     "album_workspace.selected,album_proposals.state,album_proposals.job,"
                     "COALESCE(album_policy.local_only,0) AS local_only,"
+                    + ALBUM_TAG_DIFF.format(workspace="album_workspace.workspace")
+                    + " AS tag_diff,"
+                    + ALBUM_COVER_DIFF.format(workspace="album_workspace.workspace")
+                    + " AS cover_diff,"
                     "(SELECT COUNT(*) FROM files WHERE group_id=albums.id AND "
                     "(patch IS NOT NULL OR art_patch IS NOT NULL)) AS drafts "
                     "FROM album_workspace JOIN albums ON albums.id=album_workspace.album "
@@ -396,9 +513,29 @@ class Handler(BaseHTTPRequestHandler):
                     "WHERE album_workspace.workspace=? ORDER BY picarr_normalize(albums.artist),picarr_normalize(albums.title),albums.id",
                     (workspace,),
                 )
-                return {"items": [dict(row) for row in rows]}
+                items = [dict(row) for row in rows]
+                for item in items:
+                    cover_diff = item.pop("cover_diff")
+                    if item["local_only"]:
+                        item["tag_diff"] = 0
+                    item["musicbrainz_diff"] = (
+                        0 if item["local_only"] else item["tag_diff"] or cover_diff
+                    )
+                return {"items": items}
+            if len(route) == 3 and route[0] == "album-audits":
+                row = db.execute(
+                    "SELECT data FROM album_audits WHERE workspace=? AND album=?",
+                    (route[1], route[2]),
+                ).fetchone()
+                return {"audit": json.loads(row["data"]) if row else None}
             if len(route) == 3 and route[0] == "album-proposals":
                 result = proposal(db, route[1], route[2])
+                saved_audit = db.execute(
+                    "SELECT data FROM album_audits WHERE workspace=? AND album=?",
+                    (route[1], route[2]),
+                ).fetchone()
+                if saved_audit and result:
+                    result["data"]["audit"] = json.loads(saved_audit["data"])
                 if result:
                     return result
                 raise Problem(
@@ -435,25 +572,53 @@ class Handler(BaseHTTPRequestHandler):
                 artist = query.get("artist", [""])[0]
                 if query.get("all") == ["1"]:
                     flag = query.get("status", [""])[0]
-                    require(flag in conditions, "Invalid album status filter.")
+                    require(
+                        flag in conditions or flag == "accepted",
+                        "Invalid album status filter.",
+                    )
                     draft_count = (
                         "(SELECT COUNT(*) FROM files WHERE group_id=albums.id AND "
                         + "("
                         + conditions["modified"]
                         + ")) AS drafts"
                     )
-                    qualified = (
-                        " AND EXISTS (SELECT 1 FROM files JOIN roots ON roots.id=files.root "
-                        "WHERE group_id=albums.id AND (" + conditions[flag] + "))"
-                        if flag
-                        else ""
+                    match_draft = (
+                        "EXISTS (SELECT 1 FROM album_proposals WHERE album=albums.id "
+                        "AND workspace=? AND state='ready')"
                     )
+                    accepted_match = (
+                        "EXISTS (SELECT 1 FROM album_proposals WHERE album=albums.id "
+                        "AND workspace=? AND state='accepted')"
+                    )
+                    workspace = query.get("workspace", ["default"])[0]
+                    params = [workspace, workspace, workspace, workspace, q]
+                    if artist:
+                        params.append(artist)
+                    qualified = ""
+                    if flag == "accepted":
+                        qualified = " AND " + accepted_match
+                        params.append(workspace)
+                    elif flag:
+                        qualified = (
+                            " AND (EXISTS (SELECT 1 FROM files JOIN roots ON roots.id=files.root "
+                            "WHERE group_id=albums.id AND (" + conditions[flag] + "))"
+                        )
+                        if flag == "modified":
+                            qualified += " OR " + match_draft
+                            params.append(workspace)
+                        qualified += ")"
+                        if flag == "modified":
+                            qualified += " AND NOT " + accepted_match
+                            params.append(workspace)
                     rows = db.execute(
-                        f"SELECT id,title,artist,count,art,{draft_count} FROM albums WHERE picarr_search_matches(search,?)"
+                        f"SELECT id,title,artist,count,art,{draft_count},{match_draft} AS match_draft,{accepted_match} AS match_accepted,"
+                        + ALBUM_MUSICBRAINZ_DIFF.format(workspace="?")
+                        + " AS musicbrainz_diff "
+                        "FROM albums WHERE picarr_search_matches(search,?)"
                         + (" AND artist=?" if artist else "")
                         + qualified
                         + f" ORDER BY {expression},id",
-                        (q, artist) if artist else (q,),
+                        params,
                     )
                     return {"items": [dict(row) for row in rows], "after": None}
                 previous = db.execute(
@@ -770,6 +935,100 @@ class Handler(BaseHTTPRequestHandler):
             write=route not in (["edits", "inspect"], ["matches", "preview"])
         ) as db:
             if self.command == "POST":
+                if route == ["settings"]:
+                    limits = {
+                        "minimum_compatibility": (70, 100),
+                        "minimum_track_compatibility": (60, 100),
+                        "ambiguity_margin": (0, 15),
+                        "cover_tolerance": (1, 25),
+                        "request_timeout": (10, 60),
+                    }
+                    require(
+                        bool(data)
+                        and set(data)
+                        <= (
+                            set(limits)
+                            | {
+                                "preserve_tags",
+                                "cover_resolution",
+                                "id3_tag_version",
+                                "windows_names",
+                                "ascii_names",
+                            }
+                        ),
+                        "Unknown settings field.",
+                    )
+                    for key, value in data.items():
+                        if key == "cover_resolution":
+                            require(
+                                isinstance(value, str)
+                                and value in {"250", "500", "1200", "original"},
+                                "Choose an available cover resolution.",
+                            )
+                        elif key == "id3_tag_version":
+                            require(
+                                isinstance(value, str) and value in {"2.3", "2.4"},
+                                "Choose ID3v2.3 or ID3v2.4.",
+                            )
+                        elif key in {"windows_names", "ascii_names"}:
+                            require(type(value) is bool, "Expected a filename setting.")
+                        elif key == "preserve_tags":
+                            require(
+                                isinstance(value, list)
+                                and len(value) <= 100
+                                and all(
+                                    isinstance(item, str)
+                                    and TAG.fullmatch(item)
+                                    and item == item.strip().lower()
+                                    for item in value
+                                ),
+                                "Use up to 100 lowercase tag names.",
+                            )
+                            value = list(dict.fromkeys(value))
+                        else:
+                            low, high = limits[key]
+                            require(
+                                type(value) in {int, float} and low <= value <= high,
+                                f"Use a value between {low} and {high} for {key}.",
+                            )
+                        db.execute(
+                            "INSERT OR REPLACE INTO album_preferences VALUES (?,?)",
+                            (key, dump(value)),
+                        )
+                    return {"preferences": configured_preferences(db)}, 200
+                if route == ["settings", "artist-rule"]:
+                    mbid = data.get("mbid")
+                    require(
+                        isinstance(mbid, str) and MBID.fullmatch(mbid),
+                        "Enter an artist MusicBrainz ID.",
+                    )
+                    key = "artist:" + mbid
+                    if data.get("remove") is True:
+                        db.execute("DELETE FROM album_preferences WHERE key=?", (key,))
+                    else:
+                        source, preferred = data.get("source"), data.get("preferred")
+                        require(
+                            all(
+                                isinstance(value, str) and 0 < len(value) <= 4096
+                                for value in (source, preferred)
+                            )
+                            and source != preferred,
+                            "Enter different existing and preferred artist names.",
+                        )
+                        db.execute(
+                            "INSERT OR REPLACE INTO album_preferences VALUES (?,?)",
+                            (
+                                key,
+                                dump(
+                                    {
+                                        "mbid": mbid,
+                                        "source": source,
+                                        "preferred": preferred,
+                                    }
+                                ),
+                            ),
+                        )
+                    return {"saved": True}, 200
                 if len(route) == 3 and route[0] == "album-workspaces":
                     workspace, action = route[1:]
                     require(
@@ -880,6 +1139,7 @@ class Handler(BaseHTTPRequestHandler):
                             in {
                                 "identify",
                                 "refresh",
+                                "audit",
                                 "scripts",
                                 "naming",
                                 "artist",
@@ -937,7 +1197,6 @@ class Handler(BaseHTTPRequestHandler):
                         data.get("job") == saved["job"],
                         "The proposal changed. Reopen review.",
                     )
-                    file_id = ids([data.get("file")])[0]
                     field = data.get("field")
                     action = data.get("action")
                     require(
@@ -945,62 +1204,79 @@ class Handler(BaseHTTPRequestHandler):
                         and action in {"edit", "ignore", "protect"},
                         "Select a field decision.",
                     )
+                    tags({field: None})
                     result = saved["data"]
-                    change = next(
-                        (
-                            item
-                            for item in result.get("changes", [])
-                            if item["id"] == file_id
-                        ),
-                        None,
-                    )
-                    require(
-                        change is not None and field in change["patch"],
-                        "That field is outside this proposal.",
-                    )
-                    snapshot = next(
-                        item for item in result["files"] if item["id"] == file_id
-                    )
-                    row = store.file(db, file_id)
-                    require(
-                        row["group_id"] == album
-                        and all(
-                            row[key] == snapshot[key]
-                            for key in ("revision", "edit_revision")
-                        ),
-                        "File changed. Run Lookup again.",
-                    )
                     if action == "edit":
                         require(
-                            field not in json.loads(row["protected_tags"]),
+                            field not in configured_preferences(db)["preserve_tags"],
                             "This field is protected.",
                         )
-                        change["patch"][field] = tags({field: data.get("value")})[field]
-                    else:
-                        del change["patch"][field]
-                        change["before"].pop(field, None)
-                    if action == "protect":
-                        protected = sorted(
-                            set(json.loads(row["protected_tags"])) | {field}
-                        )
-                        if field in json.loads(row["patch"] or "{}"):
-                            store.edit(
-                                db,
-                                row,
-                                {field: json.loads(row["tags"]).get(field)},
-                                row["revision"],
-                                row["edit_revision"],
-                            )
-                        db.execute(
-                            "UPDATE files SET protected_tags=?,edit_revision=edit_revision+1 WHERE id=?",
-                            (dump(protected), file_id),
-                        )
-                        snapshot["edit_revision"] = store.file(db, file_id)[
-                            "edit_revision"
+                    album_wide = data.get("album_wide") is True
+                    changes = result.get("changes", [])
+                    if album_wide:
+                        changes = [
+                            item
+                            for item in changes
+                            if action == "edit" or field in item["patch"]
                         ]
-                    change["conflict"] = proposal_conflict(
-                        store.file(db, file_id), change["patch"]
-                    )
+                    else:
+                        file_id = ids([data.get("file")])[0]
+                        changes = [
+                            item
+                            for item in changes
+                            if item["id"] == file_id and field in item["patch"]
+                        ]
+                    require(changes, "That field is outside this proposal.")
+                    for change in changes:
+                        file_id = change["id"]
+                        snapshot = next(
+                            item for item in result["files"] if item["id"] == file_id
+                        )
+                        row = store.file(db, file_id)
+                        require(
+                            row["group_id"] == album
+                            and all(
+                                row[key] == snapshot[key]
+                                for key in ("revision", "edit_revision")
+                            ),
+                            "File changed. Run Lookup again.",
+                        )
+                        if action == "edit":
+                            require(
+                                field not in json.loads(row["protected_tags"]),
+                                "This field is protected.",
+                            )
+                            change["before"].setdefault(
+                                field, json.loads(row["tags"]).get(field)
+                            )
+                            change["patch"][field] = tags({field: data.get("value")})[
+                                field
+                            ]
+                        else:
+                            change["patch"].pop(field, None)
+                            change["before"].pop(field, None)
+                        if action == "protect":
+                            protected = sorted(
+                                set(json.loads(row["protected_tags"])) | {field}
+                            )
+                            if field in json.loads(row["patch"] or "{}"):
+                                store.edit(
+                                    db,
+                                    row,
+                                    {field: json.loads(row["tags"]).get(field)},
+                                    row["revision"],
+                                    row["edit_revision"],
+                                )
+                            db.execute(
+                                "UPDATE files SET protected_tags=?,edit_revision=edit_revision+1 WHERE id=?",
+                                (dump(protected), file_id),
+                            )
+                            snapshot["edit_revision"] = store.file(db, file_id)[
+                                "edit_revision"
+                            ]
+                        change["conflict"] = proposal_conflict(
+                            store.file(db, file_id), change["patch"]
+                        )
                     conflicts = sum(
                         bool(item["conflict"]) for item in result["changes"]
                     )
@@ -1089,7 +1365,9 @@ class Handler(BaseHTTPRequestHandler):
                             db.execute("RELEASE album_stage")
                     return {"staged": staged, "failures": failures}, 200
                 if route == ["album-preferences"]:
-                    for key in ("countries", "formats", "statuses"):
+                    for key in ("countries", "formats", "statuses", "types"):
+                        if key == "types" and key not in data:
+                            continue
                         values = data.get(key)
                         require(
                             isinstance(values, list)
@@ -1737,24 +2015,41 @@ class Handler(BaseHTTPRequestHandler):
     @staticmethod
     def inspect_edits(db, data):
         key = data.get("tag")
-        require(isinstance(key, str), "Enter a tag name.")
-        tags({key: None})
+        if key is not None:
+            require(isinstance(key, str), "Enter a tag name.")
+            tags({key: None})
+        matrix = data.get("matrix") is True
+        names = set()
         groups = {}
         files = []
         for file in edit_files(db, data):
             row = Store.file(db, file)
             draft = json.loads(row["patch"] or "{}")
-            values = draft[key] if key in draft else json.loads(row["tags"]).get(key)
-            encoded = dump(values)
-            if encoded not in groups:
-                groups[encoded] = {"values": values, "count": 0}
-            groups[encoded]["count"] += 1
+            observed = json.loads(row["tags"])
+            if key is None:
+                names.update(
+                    field
+                    for field in observed.keys() | draft.keys()
+                    if TAG.fullmatch(field) and field == field.strip().lower()
+                )
+            else:
+                values = draft[key] if key in draft else observed.get(key)
+                encoded = dump(values)
+                if encoded not in groups:
+                    groups[encoded] = {"values": values, "count": 0}
+                groups[encoded]["count"] += 1
             files.append(
                 {
                     field: row[field]
                     for field in ("id", "revision", "edit_revision", "path")
                 }
+                | ({"original": observed, "draft": draft} if matrix else {})
             )
+        if key is None:
+            return {
+                "tags": sorted(names, key=lambda field: (field.casefold(), field)),
+                "files": files,
+            }
         return {"tag": key, "groups": list(groups.values()), "files": files}
 
     @staticmethod
@@ -1791,7 +2086,10 @@ class Handler(BaseHTTPRequestHandler):
             db.execute("SELECT 1 FROM workspaces WHERE id=?", (workspace,)).fetchone(),
             "Workspace not found.",
         )
+        from .providers import file_lookup_enabled
+
         row = Store.file(db, file_id)
+        require(file_lookup_enabled(db, row), "This file is managed locally.")
         if (row["revision"], row["edit_revision"]) != (
             candidate["revision"],
             candidate["edit_revision"],
@@ -1801,10 +2099,10 @@ class Handler(BaseHTTPRequestHandler):
                 "stale_revision",
                 "The file or draft changed. Look up the track again.",
             )
-        protected = set(json.loads(row["protected_tags"]))
-        patch = tags(
-            {key: value for key, value in track["tags"].items() if key not in protected}
+        protected = set(json.loads(row["protected_tags"])) | set(
+            configured_preferences(db)["preserve_tags"]
         )
+        patch = tags(musicbrainz_tag_patch(track["tags"], protected))
         draft = json.loads(row["patch"] or "{}")
         conflicts = [
             {"tag": key, "draft": draft[key], "match": value}
