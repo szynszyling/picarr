@@ -17,6 +17,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
 import mutagen
+from mutagen.flac import Picture
 from picard.const import (
     RELEASE_FORMATS,
     RELEASE_PRIMARY_GROUPS,
@@ -196,6 +197,34 @@ def musicbrainz_tag_patch(source, protected):
     return patch
 
 
+IMAGE_MAGIC = (
+    (b"\xff\xd8\xff", "image/jpeg"),
+    (b"\x89PNG\r\n\x1a\n", "image/png"),
+    (b"GIF8", "image/gif"),
+)
+
+
+def front_picture(audio):
+    """The front cover of a mutagen file, else its first picture, else ``None``."""
+    if audio is None:
+        return None
+    pictures = list(getattr(audio, "pictures", []))
+    tags = audio.tags
+    if tags is not None:
+        if hasattr(tags, "getall"):  # ID3
+            pictures += tags.getall("APIC")
+        elif "covr" in tags:  # MP4
+            return bytes(tags["covr"][0])
+        elif "metadata_block_picture" in tags:  # Ogg
+            pictures += [
+                Picture(base64.b64decode(value))
+                for value in tags["metadata_block_picture"]
+            ]
+    front = next((item for item in pictures if item.type == 3), None)
+    chosen = front or next(iter(pictures), None)
+    return chosen.data if chosen else None
+
+
 class Server(ThreadingHTTPServer):
     daemon_threads = True
 
@@ -306,6 +335,22 @@ class Handler(BaseHTTPRequestHandler):
                 if value := getattr(audio.info, attribute, None):
                     details[key] = value
         return details
+
+    def send_cover(self, file_id):
+        """Send the embedded front picture at full size."""
+        with self.library_file(file_id) as (_, fd, _), os.fdopen(os.dup(fd), "rb") as f:
+            try:
+                data = front_picture(mutagen.File(f))
+            except (mutagen.MutagenError, ValueError, IndexError, KeyError):
+                data = None
+        # Only hand the browser image types it cannot mistake for a document.
+        mime = next(
+            (mime for magic, mime in IMAGE_MAGIC if data and data.startswith(magic)),
+            None,
+        )
+        if not mime:
+            raise Problem(404, "no_cover", "This file has no viewable cover.")
+        self.reply(data, mime=mime)
 
     def stream_audio(self, file_id):
         """Send a file for playback, honouring a single byte range for seeking."""
@@ -526,6 +571,9 @@ class Handler(BaseHTTPRequestHandler):
                 if len(route) == 3 and route[0] == "files" and ID.fullmatch(route[1]):
                     if route[2] == "audio":
                         self.stream_audio(route[1])
+                        return
+                    if route[2] == "cover":
+                        self.send_cover(route[1])
                         return
                     if route[2] == "info":
                         self.reply(self.file_info(route[1]))

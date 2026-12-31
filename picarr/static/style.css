@@ -385,3 +385,11 @@
   gap: .5rem;
   overflow-wrap: anywhere;
 }
+
+.w-24 {
+  width:6rem;
+}
+
+.h-24 {
+  height:6rem;
+}

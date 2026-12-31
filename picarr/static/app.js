@@ -2190,7 +2190,9 @@
                 </div>
               </div>
               <div class="flex items-center gap-3">
-                ${makeCover(state.editorArtTab==='removed' ? null : state.editorArtTab==='proposed' ? editorFile.art_patch : editorFile.art, '', '', 'w-16 h-16')}
+                ${state.editorArtTab==='current' && editorFile.art
+                  ? `<a href="/api/v1/files/${encodeURIComponent(state.editingTrackId)}/cover" target="_blank" rel="noopener" aria-label="View cover at full size">${makeCover(editorFile.art, '', '', 'w-24 h-24')}</a>`
+                  : makeCover(state.editorArtTab==='removed' ? null : state.editorArtTab==='proposed' ? editorFile.art_patch : editorFile.art, '', '', 'w-16 h-16')}
                 <div class="flex-1 space-y-1.5">
                   <label class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-xs font-semibold cursor-pointer">
                     ${icons.upload} Pick JPEG/PNG

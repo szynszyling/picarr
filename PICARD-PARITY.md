@@ -20,7 +20,7 @@ have yet. **Not applicable** belongs to a desktop program.
 | Tags: saving, timestamps, clearing, preserved and removed tags | Partial | Date sanitisation per format is to do |
 | Tags: ID3, AAC, AC3, WAVE | Done | |
 | Cover art: embedding and cover files | Done | |
-| Cover art: providers, image types, processing | Partial | Cover Art Archive front covers with size and tolerance. Other providers, image types and resizing are to do |
+| Cover art: providers, image types, processing | Partial | Cover Art Archive front covers, falling back to the release group. Other providers, image types and resizing are to do |
 | File naming and moving | Done | Naming scripts with preview and reviewed moves. Extra files follow once the last audio file has left |
 | Filename compatibility | Partial | Custom Windows replacement table is to do |
 | Matching | Partial | Picarr scores whole albums with its own thresholds in place of Picard's |
@@ -54,7 +54,7 @@ have yet. **Not applicable** belongs to a desktop program.
 | Tags from file names | Done | Preview, then drafts |
 | Look up by disc ID from logs or tags | To do | |
 | Look up by ISRC | To do | |
-| Show cover art in full | To do | |
+| Show cover art in full | Done | Tap the cover on a track |
 | Generate fingerprints | Partial | Part of the AcoustID scan |
 | Submit AcoustIDs and ISRCs | Needs account | |
 | Submit cluster or file as release or recording | To do | Opens a pre-filled MusicBrainz form |

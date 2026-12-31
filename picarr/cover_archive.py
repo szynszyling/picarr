@@ -106,9 +106,9 @@ def fetch(url, limit, types, contact):
     raise ValueError("Artwork provider returned too many redirects.")
 
 
-def manifest(release, contact, resolution="500"):
+def manifest(release, contact, resolution="500", *, entity="release"):
     content = fetch(
-        f"{CAA_URL}/release/{release}", 600_000, {"application/json"}, contact
+        f"{CAA_URL}/{entity}/{release}", 600_000, {"application/json"}, contact
     )
     if content is None:
         return []

@@ -2761,6 +2761,10 @@ def test_playback_ranges_and_file_information(service):
         status, headers, body = fetch(wanted)
         assert (status, body) == (206, expected), wanted
     assert fetch(f"bytes={len(content)}-")[0] == 416
+    cover = f"http://127.0.0.1:{service.port}/api/v1/files/{listed['id']}/cover"
+    with urlopen(cover, timeout=3) as response:
+        assert response.headers["Content-Type"] == "image/png"
+        assert response.read() == FLAC(service.root / listed["path"]).pictures[0].data
     # A file swapped for a link must not lead outside the library.
     path = service.root / listed["path"]
     path.unlink()
@@ -2806,3 +2810,40 @@ def test_tags_from_file_names_preview_and_stage(service):
     assert staged["staged"] == 1
     assert service.request("files/" + target["id"])["patch"]["title"] == ["A Song"]
     assert FLAC(folder / "07 - A_Song.flac").get("title") != ["A Song"]
+
+
+def test_cover_search_falls_back_to_the_release_group(service):
+    service.stop()
+    image = service.root.parent / "group.png"
+    image.write_bytes(
+        base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP436AAAAQhAaBNvzKQAAAAAElFTkSuQmCC"
+        )
+    )
+    service.start(
+        bootstrap=f"""
+import os
+from pathlib import Path
+os.environ["PICARR_CONTACT"] = "test@example.invalid"
+from picarr import cover_archive
+from picarr.providers import Providers
+from picarr.__main__ import main
+def manifest(release, contact, resolution="500", *, entity="release"):
+    if entity != "release-group":
+        return []
+    return [{{"url": "https://coverartarchive.org/x", "label": "Front", "front": True}}]
+cover_archive.manifest = manifest
+cover_archive.fetch = lambda *args: Path({str(image)!r}).read_bytes()
+Providers.musicbrainz = lambda self, job, route, query: {{
+    "release-group": {{"id": "90000000-0000-0000-0000-000000000002"}}
+}}
+main()
+"""
+    )
+    done = service.job(
+        "artwork/preview", {"release": "90000000-0000-0000-0000-000000000001"}
+    )
+    assert done["state"] == "done", done
+    assert [item["label"] for item in done["progress"]["covers"]] == [
+        "Front (release group)"
+    ]

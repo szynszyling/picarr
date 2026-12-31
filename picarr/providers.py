@@ -492,6 +492,10 @@ class Providers:
                 return
         try:
             entries = self.cover_manifest(payload["release"], contact, resolution)
+            if not entries:
+                entries = self.group_covers(
+                    job, payload["release"], contact, resolution
+                )
         except (OSError, TypeError):
             raise ValueError("Cover Art Archive is unavailable.") from None
         candidates = []
@@ -775,6 +779,21 @@ class Providers:
         if resolution == "500":
             return cover_archive.manifest(release, contact)
         return cover_archive.manifest(release, contact, resolution)
+
+    def group_covers(self, job, release, contact, resolution):
+        """Like Picard, offer the release group's cover when a release has none."""
+        response = self.musicbrainz(
+            job, f"/release/{release}", {"inc": "release-groups"}
+        )
+        group = (response.get("release-group") or {}).get("id", "")
+        if not MBID.fullmatch(group):
+            return []
+        return [
+            item | {"label": item["label"] + " (release group)"}
+            for item in cover_archive.manifest(
+                group, contact, resolution, entity="release-group"
+            )
+        ]
 
     def front_cover_reference(self, job, release, resolution):
         key = dump(["cover-front", release, resolution])
