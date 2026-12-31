@@ -9,7 +9,7 @@ import re
 import time
 from pathlib import Path
 
-from . import picard_options, sidecars
+from . import picard_options, sidecars, trash
 from .albums import (
     album_identity,
     indexed_album_key,
@@ -59,6 +59,8 @@ def enumerate_audio(fd, extensions, skipped, prefix="", ignored=None):
     with os.scandir(fd) as entries:
         for entry in entries:
             path = prefix + entry.name
+            if path == trash.TRASH:
+                continue
             if ignored and ignored(entry.name, path):
                 continue
             try:
@@ -848,6 +850,84 @@ class Worker:
                 "INSERT OR REPLACE INTO job_items VALUES (?,?,?,NULL)",
                 (job, row["id"], "written"),
             )
+
+    def trash(self, job, payload):
+        """Move files to their root's trash folder and drop them from the index."""
+        batch = time.strftime("%Y%m%d-%H%M%S-") + job[:8]
+        progress = {"trashed": 0, "failed": 0}
+        for file_id in payload["files"]:
+            self.checkpoint(job, progress)
+            try:
+                with self.store.connect() as db:
+                    row = self.store.file(db, file_id)
+                    if db.execute(
+                        "SELECT 1 FROM journal WHERE file=? AND state IN ('intent','prepared','uncertain')",
+                        (file_id,),
+                    ).fetchone():
+                        raise ValueError("Reconcile the interrupted write first.")
+                trash.move(
+                    self.roots[row["root"]][1],
+                    row["root_identity"],
+                    row["path"],
+                    batch,
+                )
+            except (OSError, ValueError, KeyError, Problem) as exc:
+                progress["failed"] += 1
+                reason = str(exc) if isinstance(exc, ValueError) else ""
+                with self.store.connect(write=True) as db:
+                    db.execute(
+                        "INSERT OR REPLACE INTO job_items VALUES (?,?,?,?)",
+                        (
+                            job,
+                            file_id,
+                            "failed",
+                            reason
+                            or "The file could not be moved. Is the root writable?",
+                        ),
+                    )
+                continue
+            progress["trashed"] += 1
+            with self.store.connect(write=True) as db:
+                self.forget_file(db, row)
+        self.checkpoint(job, progress)
+        return "partial" if progress["failed"] else "done"
+
+    def forget_file(self, db, row):
+        db.execute(
+            "UPDATE workspaces SET revision=revision+1 "
+            "WHERE id IN (SELECT workspace FROM items WHERE file=?)",
+            (row["id"],),
+        )
+        db.execute("DELETE FROM items WHERE file=?", (row["id"],))
+        # Rows with history stay, so earlier writes can still be explained.
+        if db.execute("SELECT 1 FROM journal WHERE file=?", (row["id"],)).fetchone():
+            db.execute(
+                "UPDATE files SET state='missing',patch=NULL,art_patch=NULL WHERE id=?",
+                (row["id"],),
+            )
+        else:
+            db.execute("DELETE FROM files WHERE id=?", (row["id"],))
+        refresh_album(db, row["group_id"])
+
+    def restore(self, job, payload):
+        failed = 0
+        for item in payload["items"]:
+            self.checkpoint(job)
+            try:
+                with self.store.connect() as db:
+                    identity = db.execute(
+                        "SELECT identity FROM roots WHERE id=?", (item["root"],)
+                    ).fetchone()[0]
+                trash.restore(self.roots[item["root"]][1], identity, item["entry"])
+            except (OSError, ValueError, KeyError, TypeError):
+                failed += 1
+        if failed == len(payload["items"]):
+            raise ValueError(
+                "Nothing could be restored. A file may already exist at the old path."
+            )
+        roots = sorted({item["root"] for item in payload["items"]} & set(self.roots))
+        self.scan(job, {"roots": roots, "force": False})
+        return "partial" if failed else "done"
 
     def reconcile(self, job, _payload):
         with self.store.connect() as db:

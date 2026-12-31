@@ -48,7 +48,7 @@ have yet. **Not applicable** belongs to a desktop program.
 | Save | Done | Verified writes with rollback |
 | Refresh release | Done | |
 | Remove from workspace | Done | |
-| Delete files (trash) | To do | |
+| Delete files (trash) | Done | Moves to `.picarr-trash` in the same music folder; restore from Activity |
 | Open in browser | Done | MusicBrainz links on each track's Info tab |
 | File information | Done | |
 | Tags from file names | Done | Preview, then drafts |

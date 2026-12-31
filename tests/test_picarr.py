@@ -2921,3 +2921,47 @@ main()
     first, later = done["progress"]["versions"]
     assert (first["title"], first["country"]) == ("First", "JP")
     assert (later["format"], later["count"]) == ("CD + DVD", 12)
+
+
+def test_trash_and_restore(service):
+    service.scan()
+    listed = service.request("library/files")["items"][0]
+    original = service.root / listed["path"]
+    content = original.read_bytes()
+    done = service.job("files/trash", {"files": [listed["id"]]})
+    assert done["state"] == "done", done
+    assert not original.exists()
+    assert listed["id"] not in [
+        item["id"] for item in service.request("library/files")["items"]
+    ]
+    (item,) = service.request("trash")["items"]
+    assert item["path"] == listed["path"]
+    assert (service.root / ".picarr-trash" / item["entry"]).read_bytes() == content
+    # A rescan must not index what is in the trash.
+    service.scan()
+    assert all(
+        ".picarr-trash" not in entry["path"]
+        for entry in service.request("library/files")["items"]
+    )
+
+    done = service.job("trash/restore", {"items": [item]})
+    assert done["state"] == "done", done
+    assert original.read_bytes() == content
+    assert service.request("trash")["items"] == []
+    assert listed["path"] in [
+        e["path"] for e in service.request("library/files")["items"]
+    ]
+
+
+def test_trash_never_overwrites_or_leaves_the_root(service):
+    service.scan()
+    listed = service.request("library/files")["items"][0]
+    original = service.root / listed["path"]
+    service.job("files/trash", {"files": [listed["id"]]})
+    (item,) = service.request("trash")["items"]
+    original.write_bytes(b"something newer")
+    done = service.job("trash/restore", {"items": [item]})
+    assert done["state"] == "failed", done
+    assert original.read_bytes() == b"something newer"
+    escape = item | {"entry": "x/../../outside.flac"}
+    assert service.job("trash/restore", {"items": [escape]})["state"] == "failed"

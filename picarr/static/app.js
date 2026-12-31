@@ -1230,7 +1230,8 @@
           ['Release preferences','media-optical', openAlbumPreferences]
         ]]]),
         ...(current.albums.length === 1 ? [['MusicBrainz', [['Add as a new release','lookup-musicbrainz', () => openReleaseSeed(current.albums[0])]]]] : []),
-        ['History', [['Review rollback','view-refresh', () => reviewAlbumRollback(current.albums)]]]
+        ['History', [['Review rollback','view-refresh', () => reviewAlbumRollback(current.albums)]]],
+        ['Remove from disk', [['Move files to trash','list-remove', () => askTrashAlbums(current.albums)]]]
       ];
       return groups.filter(([,items]) => items.length).map(([title,items]) => `<section class="album-action-group">
         <h3>${esc(title)}</h3>
@@ -1240,6 +1241,66 @@
           </button>
         </li>`).join('')}</ul>
       </section>`).join('');
+    }
+
+    // --- TRASH ---
+    let trashPlan = null, trashItems = null;
+
+    async function askTrashAlbums(albums) {
+      const results = await Promise.all(albums.map(album => api('edits/inspect','POST',{album,matrix:true})));
+      askTrash(results.flatMap(result=>result.files));
+    }
+
+    function askTrash(files) {
+      if (files.length > 500) throw new Error('Choose at most 500 tracks in total.');
+      trashPlan = files.map(file => ({id:file.id, path:file.path})).sort((a,b) => a.path.localeCompare(b.path));
+      state.modal = 'trash-confirm';
+      render();
+    }
+
+    async function moveToTrash() {
+      const {job} = await api('files/trash','POST',{files:trashPlan.map(file=>file.id)});
+      const result = await jobResult(job, ['partial']);
+      // The open album may no longer exist
+      state.libScope = null;
+      state.libSelected.clear();
+      await closeModal();
+      if (state.view === 'workspace') await reloadWorkspaceAlbums();
+      await refresh();
+      const {trashed, failed} = result.progress;
+      showToast(!trashed ? 'Nothing was moved. Is the music folder writable?' :
+        `Moved ${plural(trashed,'file')} to the trash${failed?` · ${failed} could not be moved`:''}.`);
+    }
+
+    async function openTrash() {
+      trashItems = (await api('trash')).items;
+      state.modal = 'trash';
+      render();
+    }
+
+    async function restoreTrash(items) {
+      const {job} = await api('trash/restore','POST',{items:items.map(({root,entry})=>({root,entry}))});
+      const result = await jobResult(job, ['partial']);
+      await openTrash();
+      showToast(result.state==='partial' ? 'Some files were not restored: something is already at their old path.' : `Restored ${plural(items.length,'file')}.`);
+    }
+
+    function renderTrashConfirm() {
+      return `<div class="space-y-3 text-xs">
+        <p>These files leave your library and move to the <span class="font-mono">.picarr-trash</span> folder inside the same music folder. Nothing is erased, and you can restore them from Activity. Unsaved tag drafts for them are discarded.</p>
+        <div class="pref-group">${trashPlan.map(file=>`<div class="pref-item pref-row"><span class="pref-label font-mono break-all">${esc(file.path)}</span></div>`).join('')}</div>
+      </div>`;
+    }
+
+    function renderTrash() {
+      if (!trashItems.length) return '<p class="py-10 text-center text-xs text-slate-500">The trash is empty.</p>';
+      return `<div class="space-y-3 text-xs">
+        <p class="text-slate-500">Picarr never erases these. To free the space, delete the <span class="font-mono">.picarr-trash</span> folder on the server.</p>
+        <div class="pref-group">${trashItems.map(item=>`<div class="pref-item pref-row">
+          <span class="pref-label font-mono break-all">${esc(item.path)}<small>${esc(item.label)}</small></span>
+          <button type="button" class="pref-play shrink-0" ${listen("click", async () => restoreTrash([item]))}>Restore</button>
+        </div>`).join('')}</div>
+      </div>`;
     }
 
     // --- ADD A MISSING RELEASE TO MUSICBRAINZ ---
@@ -1702,6 +1763,8 @@
             `).join('')}
           </section>
 
+          <button type="button" ${listen("click", async () => openTrash())} class="w-full py-2.5 rounded-xl bg-white dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-xs font-semibold">Trash · restore removed files</button>
+
           <!-- Access & Backup -->
           <section class="p-3 rounded-2xl bg-white dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2">
             <div class="flex items-center justify-between">
@@ -2045,6 +2108,9 @@
       if (state.modal === 'album-proposal') return sheetWrap('Album match review',renderAlbumProposal());
       if (state.modal === 'batch-album-review') return sheetWrap('Review albums',renderBatchAlbumReview());
       if (state.modal === 'album-operation') return renderAlbumActionsPopup();
+      if (state.modal === 'trash-confirm') return sheetWrap('Move to trash?', renderTrashConfirm(),
+        `<button type="button" ${listen("click", async () => moveToTrash())} class="w-full py-3 rounded-xl bg-rose-600 text-white text-sm font-semibold">Move ${plural(trashPlan.length,'file')} to trash</button>`);
+      if (state.modal === 'trash') return sheetWrap('Trash', renderTrash());
       if (state.modal === 'release-seed') return sheetWrap('Add to MusicBrainz', renderReleaseSeed(),
         '<button type="submit" form="release-seed" class="w-full py-3 rounded-xl bg-indigo-600 text-white text-sm font-semibold">Open in MusicBrainz</button>');
       if (state.modal === 'from-filenames') {
@@ -2216,6 +2282,7 @@
               <div class="shrink-0">${statusBadge(t.status, t.hasConflict)}</div>
             </div>
             <button ${listen("click", () => playTrack(state.editingTrackId, t.title))} class="pref-play">▶ Play</button>
+            <button ${listen("click", () => askTrash([{id:state.editingTrackId, path:editorFile.path}]))} class="pref-play">Move to trash…</button>
 
             ${t.status==='readonly' ? `<div class="p-3 rounded-2xl bg-slate-100 dark:bg-slate-800 text-xs flex gap-2 items-start">${icons.lock}<div><strong>Read-only format:</strong> WAV metadata writes are limited. Convert to FLAC for full tagging.</div></div>` : ''}
 

@@ -27,7 +27,7 @@ from picard.const import (
 from picard.const.countries import RELEASE_COUNTRIES
 from picard.script.parser import ScriptParser
 
-from . import filenames, picard_options
+from . import filenames, picard_options, trash
 from .albums import (
     accept_proposal,
     album_members,
@@ -336,6 +336,22 @@ class Handler(BaseHTTPRequestHandler):
                 if value := getattr(audio.info, attribute, None):
                     details[key] = value
         return details
+
+    def trashed(self, db):
+        items = []
+        for root, identity in db.execute("SELECT id,identity FROM roots").fetchall():
+            if root not in self.server.roots:
+                continue
+            label, path = self.server.roots[root]
+            try:
+                found = trash.entries(path, identity)
+            except (OSError, ValueError):
+                continue
+            items += [
+                {"root": root, "label": label, "entry": entry, "path": original}
+                for entry, original in found
+            ]
+        return items
 
     def send_cover(self, file_id):
         """Send the embedded front picture at full size."""
@@ -695,6 +711,8 @@ class Handler(BaseHTTPRequestHandler):
                 }
             if route == ["settings", "picard"]:
                 return {"pages": picard_options.catalogue(db)}
+            if route == ["trash"]:
+                return {"items": self.trashed(db)}
             if len(route) == 3 and route[0] == "albums" and route[2] == "seed":
                 require(
                     DIGEST.fullmatch(route[1]) or ID.fullmatch(route[1]),
@@ -1867,6 +1885,36 @@ class Handler(BaseHTTPRequestHandler):
                         ),
                     )
                     return {"accepted": True}, 200
+                if route == ["files", "trash"]:
+                    files = data.get("files")
+                    require(
+                        isinstance(files, list)
+                        and 0 < len(files) <= 500
+                        and all(
+                            isinstance(item, str) and ID.fullmatch(item)
+                            for item in files
+                        ),
+                        "Select up to 500 files.",
+                    )
+                    return {
+                        "job": store.enqueue(
+                            db, "trash", {"files": list(dict.fromkeys(files))}
+                        )
+                    }, 202
+                if route == ["trash", "restore"]:
+                    items = data.get("items")
+                    require(
+                        isinstance(items, list)
+                        and 0 < len(items) <= 500
+                        and all(
+                            isinstance(item, dict)
+                            and item.get("root") in self.server.roots
+                            and isinstance(item.get("entry"), str)
+                            for item in items
+                        ),
+                        "Select files in the trash.",
+                    )
+                    return {"job": store.enqueue(db, "restore", {"items": items})}, 202
                 if route == ["edits", "from-filenames"]:
                     return self.tags_from_filenames(db, data), 200
                 if route == ["edits", "batch"]:
