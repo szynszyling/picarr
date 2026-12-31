@@ -3084,3 +3084,37 @@ main()
     (folder / "rip.log").write_text("not a rip log\n")
     done = service.job("matches", {"action": "cdlog", "files": [listed["id"]]})
     assert done["state"] == "failed" and "rip log" in done["error"], done
+
+
+def test_option_profiles(service):
+    def option(name):
+        return next(
+            item["value"]
+            for page in service.request("settings/picard")["pages"]
+            for group in page["groups"]
+            for item in group["items"]
+            if item["name"] == name
+        )
+
+    def profile(action, name, status=200):
+        return service.request(
+            "settings/profiles", "POST", {"action": action, "name": name}, status
+        )
+
+    assert profile("save", "Plain")["profiles"] == ["Plain"]
+    service.request("settings/picard", "POST", {"max_genres": 2})
+    service.request("settings", "POST", {"minimum_compatibility": 90})
+    profile("save", "Strict")
+
+    profile("apply", "Plain")
+    assert option("max_genres") != 2
+    preferences = service.request("settings")["preferences"]
+    assert preferences["minimum_compatibility"] == 79
+    assert "profile:Strict" not in preferences
+    profile("apply", "Strict")
+    assert option("max_genres") == 2
+    assert service.request("settings")["preferences"]["minimum_compatibility"] == 90
+
+    assert profile("delete", "Plain")["profiles"] == ["Strict"]
+    profile("apply", "Plain", status=404)
+    profile("save", " ", status=400)

@@ -21,6 +21,7 @@ def preferences(db):
     return DEFAULTS | {
         row["key"]: json.loads(row["value"])
         for row in db.execute(
-            "SELECT key,value FROM album_preferences WHERE key NOT LIKE 'artist:%' AND key NOT LIKE 'picard:%'"
+            "SELECT key,value FROM album_preferences WHERE key NOT LIKE 'artist:%' "
+            "AND key NOT LIKE 'picard:%' AND key NOT LIKE 'profile:%'"
         )
     }

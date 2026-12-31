@@ -29,7 +29,7 @@ have yet. **Not applicable** belongs to a desktop program.
 | CD lookup | Partial | From rip logs (EAC, XLD, whipper, cyanrip, dBpoweramp) or a pasted disc ID; a server has no drive |
 | Scripting | Partial | Ordered tagging presets and naming scripts |
 | Advanced: ignored files | Done | |
-| Option profiles | To do | |
+| Option profiles | Partial | Named copies of all settings to switch between; Picard's layered overrides are not copied |
 | Network | Partial | Server, port and timeout. Proxy is to do |
 | Audio player | Partial | Plays one track in the browser; no queue or scrobbling |
 | Plugins | To do | Running third-party code on the server needs a safety design first |

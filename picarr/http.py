@@ -27,7 +27,7 @@ from picard.const import (
 from picard.const.countries import RELEASE_COUNTRIES
 from picard.script.parser import ScriptParser
 
-from . import filenames, picard_options, trash
+from . import filenames, picard_options, profiles, trash
 from .albums import (
     accept_proposal,
     album_members,
@@ -711,6 +711,8 @@ class Handler(BaseHTTPRequestHandler):
                 }
             if route == ["settings", "picard"]:
                 return {"pages": picard_options.catalogue(db)}
+            if route == ["settings", "profiles"]:
+                return {"profiles": profiles.names(db)}
             if route == ["trash"]:
                 return {"items": self.trashed(db)}
             if len(route) == 3 and route[0] == "albums" and route[2] == "seed":
@@ -1886,6 +1888,17 @@ class Handler(BaseHTTPRequestHandler):
                         ),
                     )
                     return {"accepted": True}, 200
+                if route == ["settings", "profiles"]:
+                    action, name = data.get("action"), data.get("name")
+                    require(
+                        action in ("save", "apply", "delete")
+                        and isinstance(name, str)
+                        and 0 < len(name.strip()) <= 40
+                        and name.isprintable(),
+                        "Name the profile with up to 40 characters.",
+                    )
+                    getattr(profiles, action)(db, name.strip())
+                    return {"profiles": profiles.names(db)}, 200
                 if route == ["files", "trash"]:
                     files = data.get("files")
                     require(

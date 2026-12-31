@@ -1825,17 +1825,19 @@
       ['Tags & formats','What happens to files on save'],
       ['Tagging scripts','Scripts and their order'],
       ['Library & indexing','Scanning and ignored files'],
+      ['Option profiles','Save and switch sets of settings'],
       ['Jobs & recovery','Activity, reconcile and backup'],
       ['Interface','Theme and density']];
     // Picard's option groups shown on each preference page
     const picardSections = {'Metadata':'metadata', 'Genres':'genres', 'Matching':'lookup', 'Cover art':'cover',
       'File naming & moving':'naming', 'Tags & formats':'tags', 'Library & indexing':'scanning'};
-    let settingsData, settingsRoots = [], picardPages = [];
+    let settingsData, settingsRoots = [], picardPages = [], optionProfiles = [];
 
     async function openSettingsPage(name) {
       let picard;
       [settingsData,settingsRoots,picard] = await Promise.all([api('settings'),api('roots'),api('settings/picard')]);
       picardPages = picard.pages;
+      if (name==='Option profiles') optionProfiles = (await api('settings/profiles')).profiles;
       state.prefPage = name;
       state.modal = 'pref-page';
       render();
@@ -1931,7 +1933,32 @@
       return openAlbumOperation(albums,action);
     }
 
+    async function profileAction(action, name) {
+      optionProfiles = (await api('settings/profiles','POST',{action,name})).profiles;
+      if (action==='apply') await openSettingsPage('Option profiles');
+      else render();
+      showToast({save:`Saved "${name}".`, apply:`Now using "${name}".`, delete:`Deleted "${name}".`}[action]);
+    }
+
+    function renderProfiles() {
+      return `<p>A profile is a copy of every preference. Using one replaces your current settings; artist rules are not touched.</p>
+        ${optionProfiles.length ? `<div class="pref-group">${optionProfiles.map(name=>`<div class="pref-item pref-row">
+          <span class="pref-label">${esc(name)}</span>
+          <span class="flex gap-1 shrink-0">
+            <button type="button" class="pref-play pref-small px-3" ${listen('click', async () => profileAction('apply',name))}>Use</button>
+            <button type="button" class="pref-play pref-small" aria-label="Delete ${esc(name)}" ${listen('click', async () => profileAction('delete',name))}>✕</button>
+          </span></div>`).join('')}</div>` : ''}
+        <form class="space-y-2" ${listen('submit', async function(event) {
+          event.preventDefault();
+          await profileAction('save', this.elements.name.value.trim());
+        })}>
+          <input name="name" class="pref-field w-full" maxlength="40" required placeholder="Profile name" aria-label="Profile name">
+          <button type="submit" class="pref-play">Save current settings</button>
+        </form>`;
+    }
+
     function settingsContent(name) {
+      if (name==='Option profiles') return renderProfiles();
       if (name==='General & providers') return `
         <p>MusicBrainz · ${settingsData.musicbrainz_configured?'Contact configured':'Set PICARR_CONTACT in the service environment'}</p>
         <p>AcoustID · ${settingsData.acoustid_configured?'Credentials configured':'Set an AcoustID key in the service environment'}</p>
