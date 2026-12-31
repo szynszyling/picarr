@@ -1905,9 +1905,21 @@
         else if (item.type==='list') control = `<input class="pref-field" autocapitalize="none" autocorrect="off" spellcheck="false" ${attributes} value="${esc(item.value.join(', '))}" ${save(input=>input.value.split(/[\s,]+/).filter(Boolean))}>`;
         else control = `<input class="pref-field" autocapitalize="none" autocorrect="off" spellcheck="false" ${attributes} value="${esc(item.value)}" ${save(input=>input.value)}>`;
       }
+      if (item.type==='multi' || item.type==='map') {
+        const rows = item.type==='multi'
+          ? item.choices.map(([key,title]) => `<label class="pref-row"><span class="pref-label">${esc(title)}</span>
+              <input type="checkbox" class="pref-switch" data-option="${item.name}" value="${esc(key)}" ${item.value.includes(key)?'checked':''}
+                ${listen('change', async function() {
+                  await savePicardOption(item.name, this.checked ? [...item.value, key] : item.value.filter(entry=>entry!==key));
+                })}></label>`)
+          : Object.entries(item.value).map(([character,replacement]) => `<label class="pref-row"><span class="pref-label font-mono">${esc(character)}</span>
+              <input class="pref-field pref-number font-mono" maxlength="3" autocapitalize="none" autocorrect="off" spellcheck="false" aria-label="Replace ${esc(character)} with" value="${esc(replacement)}"
+                ${listen('change', async function() { await savePicardOption(item.name, {...item.value, [character]:this.value}); })}></label>`);
+        control = `<div class="pref-row pref-subhead">${label}</div>${rows.join('')}`;
+      }
       const changed = JSON.stringify(item.value) !== JSON.stringify(item.default);
       return `<div class="pref-item">
-        <label class="${row}">${label}${control}</label>
+        ${item.type==='multi' || item.type==='map' ? control : `<label class="${row}">${label}${control}</label>`}
         ${changed?`<button type="button" class="pref-reset" aria-label="Reset ${esc(item.label)}" ${listen('click',async()=>savePicardOption(item.name,null))}>Reset to default</button>`:''}
       </div>`;
     }

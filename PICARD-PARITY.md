@@ -12,17 +12,17 @@ have yet. **Not applicable** belongs to a desktop program.
 
 | Picard page | Status | Notes |
 | --- | --- | --- |
-| Metadata: translation, standardisation, punctuation, special names | Partial | Script exceptions for translation and the non-album track name are to do |
+| Metadata: translation, standardisation, punctuation, special names | Partial | The non-album track name is to do |
 | Metadata: release and track relationships | Done | |
 | Genres | Partial | "Only my genres" needs an account |
 | Ratings | Needs account | |
 | Preferred releases | Partial | Countries, formats, types and statuses as ordered preferences; no per-type scores |
-| Tags: saving, timestamps, clearing, preserved and removed tags | Partial | Date sanitisation per format is to do |
+| Tags: saving, timestamps, clearing, preserved and removed tags | Done | |
 | Tags: ID3, AAC, AC3, WAVE | Done | |
 | Cover art: embedding and cover files | Done | |
 | Cover art: providers, image types, processing | Partial | Cover Art Archive front covers, falling back to the release group. Other providers, image types and resizing are to do |
 | File naming and moving | Done | Naming scripts with preview and reviewed moves. Extra files follow once the last audio file has left |
-| Filename compatibility | Partial | Custom Windows replacement table is to do |
+| Filename compatibility | Done | |
 | Matching | Partial | Picarr scores whole albums with its own thresholds in place of Picard's |
 | Lookup | Partial | Automatic analysis and clustering of new files are to do |
 | Fingerprinting | Partial | Key comes from the environment. Saving fingerprints to tags is to do |

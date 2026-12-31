@@ -2965,3 +2965,54 @@ def test_trash_never_overwrites_or_leaves_the_root(service):
     assert original.read_bytes() == b"something newer"
     escape = item | {"entry": "x/../../outside.flac"}
     assert service.job("trash/restore", {"items": [escape]})["state"] == "failed"
+
+
+def test_multiple_choice_and_character_options(service):
+    audio = FLAC(service.root / "日本語-test.flac")
+    audio["title"] = "Who: me?"
+    audio.save()
+    service.scan()
+
+    def options():
+        return {
+            item["name"]: item
+            for page in service.request("settings/picard")["pages"]
+            for group in page["groups"]
+            for item in group["items"]
+        }
+
+    before = options()
+    assert before["script_exceptions"]["value"] == []
+    table = before["win_compat_replacements"]["value"]
+    assert table["?"] == "_"
+    service.request(
+        "settings/picard",
+        "POST",
+        {
+            "script_exceptions": ["LATIN", "HANGUL"],
+            "disable_date_sanitization_formats": ["vorbis"],
+            "win_compat_replacements": table | {"?": "", ":": "-"},
+        },
+    )
+    after = options()
+    assert after["script_exceptions"]["value"] == ["LATIN", "HANGUL"]
+    assert after["win_compat_replacements"]["value"][":"] == "-"
+    for bad in (
+        {"script_exceptions": ["KLINGON"]},
+        {"win_compat_replacements": table | {"?": "/"}},
+        {"win_compat_replacements": table | {"?": ":"}},
+        {"win_compat_replacements": {"?": "_"}},
+    ):
+        service.request("settings/picard", "POST", bad, status=400)
+    # The character table reaches naming scripts.
+    listed = next(
+        item
+        for item in service.request("library/files")["items"]
+        if item["path"] == "日本語-test.flac"
+    )
+    preview = service.job(
+        "naming/preview",
+        {"script": "%title%", "files": [listed["id"]], "move": True},
+    )
+    assert preview["state"] == "done", preview
+    assert "Who- me" in json.dumps(preview["progress"])

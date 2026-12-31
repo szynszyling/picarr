@@ -10,6 +10,7 @@ import json
 import re
 
 from picard.config import Option, get_config
+from picard.const.scripts import SCRIPTS
 
 from .settings import preferences as configured_preferences
 from .store import Problem, dump
@@ -46,6 +47,22 @@ def words(name, label, help=None):
     return {"name": name, "type": "list", "label": label, "help": help}
 
 
+def several(name, label, choices, help=None):
+    """Any number of ``choices``."""
+    return {
+        "name": name,
+        "type": "multi",
+        "label": label,
+        "choices": choices,
+        "help": help,
+    }
+
+
+def characters(name, label, help=None):
+    """A replacement for each character of Picard's default table."""
+    return {"name": name, "type": "map", "label": label, "help": help}
+
+
 def choice(name, label, choices, help=None):
     return {
         "name": name,
@@ -76,6 +93,15 @@ PAGES = [
                     toggle(
                         "translate_from_sortname",
                         "Fall back to the romanised sort name",
+                    ),
+                    toggle(
+                        "translate_artist_names_script_exception",
+                        "Leave names in some alphabets untranslated",
+                    ),
+                    several(
+                        "script_exceptions",
+                        "Alphabets to leave alone",
+                        [[code, label] for code, label in SCRIPTS.items()],
                     ),
                 ],
             },
@@ -180,6 +206,12 @@ PAGES = [
                     ),
                     toggle(
                         "preserve_images", "Keep embedded images when rewriting tags"
+                    ),
+                    several(
+                        "disable_date_sanitization_formats",
+                        "Do not tidy dates in",
+                        [["vorbis", "FLAC and Ogg"], ["apev2", "APEv2"]],
+                        "Otherwise empty months and days are dropped from dates.",
                     ),
                 ],
             },
@@ -297,6 +329,11 @@ PAGES = [
                         "replace_spaces_with_underscores",
                         "Replace spaces with underscores",
                     ),
+                    characters(
+                        "win_compat_replacements",
+                        "Windows replacement characters",
+                        "Used when Windows-safe names are on.",
+                    ),
                 ],
             },
         ],
@@ -380,12 +417,20 @@ def values(db):
     """The effective value of every option, saved here or in Picard's config file."""
     setting = get_config().setting
     saved = overrides(db)
-    return {
+    current = {
         name: saved[name]
         if name in saved
         else getattr(setting[name], "value", setting[name])
         for name in OPTIONS
     }
+    if "script_exceptions" not in saved:
+        current["script_exceptions"] = script_codes(current["script_exceptions"])
+    return current
+
+
+def script_codes(exceptions):
+    """Picard stores ``(script, threshold)`` pairs; Picarr offers the scripts."""
+    return [code for code, _ in exceptions]
 
 
 def catalogue(db):
@@ -400,7 +445,9 @@ def catalogue(db):
                         item
                         | {
                             "value": current[item["name"]],
-                            "default": default(item["name"]),
+                            "default": script_codes(default(item["name"]))
+                            if item["name"] == "script_exceptions"
+                            else default(item["name"]),
                         }
                         for item in group["items"]
                     ]
@@ -430,6 +477,25 @@ def validate(item, value):
         check(
             isinstance(value, str) and value in {key for key, _ in item["choices"]},
             "choose one of the listed values.",
+        )
+    elif kind == "multi":
+        allowed = [key for key, _ in item["choices"]]
+        check(
+            isinstance(value, list) and all(v in allowed for v in value),
+            "choose from the listed values.",
+        )
+    elif kind == "map":
+        check(
+            isinstance(value, dict)
+            and set(value) == set(default(item["name"]))
+            and all(
+                isinstance(v, str)
+                and len(v) <= 3
+                and v.isprintable()
+                and not set(v) & (set(value) | set("/\\"))
+                for v in value.values()
+            ),
+            "use up to 3 characters that are safe in Windows file names.",
         )
     elif kind == "list":
         check(
@@ -493,6 +559,11 @@ def apply(db):
         "preserved_tags": prefs["preserve_tags"],
         "preferred_release_countries": prefs.get("countries", []),
     }
+    if "script_exceptions" in wanted:
+        # Picard's own dialog adds a script with a threshold of zero.
+        wanted["script_exceptions"] = [
+            (code, 0) for code in wanted["script_exceptions"]
+        ]
     for name, value in wanted.items():
         current = setting[name]
         if getattr(current, "value", current) != value:
