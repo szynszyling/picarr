@@ -26,7 +26,7 @@ from picard.const import (
 from picard.const.countries import RELEASE_COUNTRIES
 from picard.script.parser import ScriptParser
 
-from . import picard_options
+from . import filenames, picard_options
 from .albums import (
     accept_proposal,
     album_members,
@@ -341,6 +341,47 @@ class Handler(BaseHTTPRequestHandler):
                     break
                 self.wfile.write(chunk)
                 position += len(chunk)
+
+    def tags_from_filenames(self, db, data):
+        """Preview, or stage as drafts, tags read from each file's path."""
+        store = self.server.store
+        expression = data.get("format")
+        underscores, apply = data.get("replace_underscores"), data.get("apply")
+        require(
+            isinstance(expression, str)
+            and 0 < len(expression) <= 200
+            and type(underscores) is bool
+            and type(apply) is bool,
+            "Enter a file name format.",
+        )
+        try:
+            compiled = filenames.compile_format(expression)
+        except ValueError as exc:
+            raise Problem(400, "invalid_format", str(exc)) from None
+        items, staged = [], 0
+        for file_id in ids(data.get("files"), limit=500):
+            row = store.file(db, file_id)
+            found = filenames.match(
+                compiled, row["path"], replace_underscores=underscores
+            )
+            current = json.loads(row["tags"]) | json.loads(row["patch"] or "{}")
+            protected = set(json.loads(row["protected_tags"]))
+            patch = {
+                key: values
+                for key, values in found.items()
+                if key not in protected and current.get(key) != values
+            }
+            item = {"id": file_id, "path": row["path"], "matched": bool(found)}
+            if apply and patch:
+                try:
+                    store.edit(
+                        db, row, tags(patch), row["revision"], row["edit_revision"]
+                    )
+                    staged += 1
+                except Problem as exc:
+                    item["error"] = str(exc)
+            items.append(item | {"patch": patch})
+        return {"items": items, "staged": staged}
 
     def download_backup(self):
         if not self.server.password:
@@ -1767,6 +1808,8 @@ class Handler(BaseHTTPRequestHandler):
                         ),
                     )
                     return {"accepted": True}, 200
+                if route == ["edits", "from-filenames"]:
+                    return self.tags_from_filenames(db, data), 200
                 if route == ["edits", "batch"]:
                     patch = tags(data.get("patch"))
                     entries = data.get("files")

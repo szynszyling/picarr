@@ -367,3 +367,8 @@
 .dark #player-audio {
   color-scheme: dark;
 }
+
+/* A button that cannot act looks it */
+#app button:disabled {
+  opacity: .45;
+}

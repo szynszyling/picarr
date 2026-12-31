@@ -2766,3 +2766,43 @@ def test_playback_ranges_and_file_information(service):
     path.unlink()
     path.symlink_to("/etc/hostname")
     assert fetch()[0] == 404
+
+
+def test_tags_from_file_names_preview_and_stage(service):
+    folder = service.root / "Some_Artist" / "Album"
+    folder.mkdir(parents=True)
+    shutil.copyfile(FIXTURES / "test.flac", folder / "07 - A_Song.flac")
+    service.scan()
+    target = next(
+        item for item in service.files() if item["path"].endswith("Song.flac")
+    )
+    other = next(item for item in service.files() if item["id"] != target["id"])
+    body = {
+        "files": [target["id"], other["id"]],
+        "format": "%artist%/%album%/%tracknumber% - %title%",
+        "replace_underscores": True,
+        "apply": False,
+    }
+    preview = service.request("edits/from-filenames", "POST", body)
+    assert preview["staged"] == 0
+    assert preview["items"][0]["patch"] == {
+        "artist": ["Some Artist"],
+        "album": ["Album"],
+        "tracknumber": ["7"],
+        "title": ["A Song"],
+    }
+    assert preview["items"][1] == {
+        "id": other["id"],
+        "path": other["path"],
+        "matched": False,
+        "patch": {},
+    }
+    assert service.request("files/" + target["id"])["patch"] == {}
+    for invalid in ("plain", "%title%%artist%", "%a% %b% %c% %d% %e% %f% %g%", ""):
+        service.request(
+            "edits/from-filenames", "POST", body | {"format": invalid}, status=400
+        )
+    staged = service.request("edits/from-filenames", "POST", body | {"apply": True})
+    assert staged["staged"] == 1
+    assert service.request("files/" + target["id"])["patch"]["title"] == ["A Song"]
+    assert FLAC(folder / "07 - A_Song.flac").get("title") != ["A Song"]

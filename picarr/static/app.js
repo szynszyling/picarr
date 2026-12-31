@@ -1132,6 +1132,7 @@
       artist: ['Artist normalisation', 'picard-edit-tags'],
       artwork: ['Retrieve artwork', 'image-missing'],
       upload: ['Upload front cover', 'document-open'],
+      filenames: ['Tags from file names', 'picard-tags-from-filename'],
       audit: ['Check release IDs and covers', 'picard-analyze'],
     };
 
@@ -1179,7 +1180,8 @@
             await setAlbumLocalManagement(local,false);
           }]] : [])
         ]],
-        ['Tags & files', ['scripts','naming','artist'].map(command)],
+        ['Tags & files', [...['scripts','naming','artist'].map(command),
+          [albumCommands.filenames[0], albumCommands.filenames[1], () => openFilenames(current.albums)]]],
         ['Artwork', [...(lookupEnabled.length ? [command('artwork')] : []), command('upload'),
           ...(lookupEnabled.length ? [command('audit')] : [])]],
         ['History', [['Review rollback','view-refresh', () => reviewAlbumRollback(current.albums)]]]
@@ -1192,6 +1194,67 @@
           </button>
         </li>`).join('')}</ul>
       </section>`).join('');
+    }
+
+    // --- TAGS FROM FILE NAMES ---
+    const filenameFormats = ['%tracknumber% - %title%', '%tracknumber% %title%', '%title%',
+      '%artist%/%album%/%title%', '%artist%/%album%/%tracknumber% %title%', '%artist%/%album%/%tracknumber% - %title%',
+      '%artist%/%album% - %tracknumber% - %title%', '%artist% - %album%/%title%',
+      '%artist% - %album%/%tracknumber% %title%', '%artist% - %album%/%tracknumber% - %title%'];
+    let filenames = null;
+
+    async function openFilenames(albums) {
+      const results = await Promise.all(albums.map(album => api('edits/inspect','POST',{album,matrix:true})));
+      filenames = {files:results.flatMap(result=>result.files.map(file=>file.id)),
+        format:localStorage.getItem('picarr-filename-format') || filenameFormats[0],
+        underscores:false, items:null};
+      if (filenames.files.length > 500) throw new Error('Choose albums with at most 500 tracks in total.');
+      state.modal = 'from-filenames';
+      render();
+      await previewFilenames();
+    }
+
+    async function previewFilenames(apply = false) {
+      const current = filenames;
+      const result = await api('edits/from-filenames','POST',{files:current.files,format:current.format,
+        replace_underscores:current.underscores,apply});
+      if (filenames !== current) return;
+      localStorage.setItem('picarr-filename-format', current.format);
+      if (!apply) {
+        current.items = result.items;
+        render();
+        return;
+      }
+      await closeModal();
+      if (state.view === 'workspace') await reloadWorkspaceAlbums();
+      const failed = result.items.filter(item=>item.error).length;
+      showToast(`Staged drafts for ${result.staged} track${result.staged===1?'':'s'}${failed?` · ${failed} not changed`:''}. Review them before committing.`);
+      render();
+    }
+
+    function renderFilenames() {
+      const c = filenames;
+      const changed = c.items?.filter(item=>Object.keys(item.patch).length) || [];
+      const unmatched = c.items?.filter(item=>!item.matched).length || 0;
+      return `<div class="space-y-3 text-xs">
+        <div class="pref-group">
+          <div class="pref-item"><label class="pref-row pref-stacked"><span class="pref-label">Common formats</span>
+            <select class="pref-field" ${listen('change', async function() { if (this.value) { c.format=this.value; c.items=null; render(); await previewFilenames(); } })}>
+              <option value="">Custom</option>
+              ${filenameFormats.map(format=>`<option value="${esc(format)}" ${format===c.format?'selected':''}>${esc(format)}</option>`).join('')}
+            </select></label></div>
+          <div class="pref-item"><label class="pref-row pref-stacked"><span class="pref-label">Format<small>Folders are separated by /. The extension is ignored.</small></span>
+            <input class="pref-field" autocapitalize="none" autocorrect="off" spellcheck="false" value="${esc(c.format)}" ${listen('change', async function() { c.format=this.value; c.items=null; render(); await previewFilenames(); })}></label></div>
+          <div class="pref-item"><label class="pref-row"><span class="pref-label">Turn underscores into spaces</span>
+            <input type="checkbox" class="pref-switch" ${c.underscores?'checked':''} ${listen('change', async function() { c.underscores=this.checked; c.items=null; render(); await previewFilenames(); })}></label></div>
+        </div>
+        ${!c.items ? '<p role="status">Reading file names…</p>' : `
+          <p>${changed.length} of ${c.items.length} tracks would change${unmatched?` · ${unmatched} do not match the format`:''}.</p>
+          ${changed.map(item=>`<div class="p-3 rounded-xl bg-slate-100 dark:bg-slate-800 space-y-1">
+            <div class="font-mono text-slate-500 break-all">${esc(item.path)}</div>
+            ${Object.entries(item.patch).map(([key,values])=>`<div class="flex gap-2"><span class="text-slate-500">${esc(key)}</span><span class="pref-label">${esc(values.join('; '))}</span></div>`).join('')}
+          </div>`).join('')}`}
+      </div>`;
     }
 
     function renderAlbumActionsPopup() {
@@ -1908,6 +1971,11 @@
       if (state.modal === 'album-proposal') return sheetWrap('Album match review',renderAlbumProposal());
       if (state.modal === 'batch-album-review') return sheetWrap('Review albums',renderBatchAlbumReview());
       if (state.modal === 'album-operation') return renderAlbumActionsPopup();
+      if (state.modal === 'from-filenames') {
+        const ready = filenames.items?.some(item=>Object.keys(item.patch).length);
+        return sheetWrap('Tags from file names', renderFilenames(),
+          `<button ${listen('click', async () => previewFilenames(true))} ${ready?'':'disabled'} class="w-full py-3 rounded-xl bg-amber-500 text-white text-sm font-semibold">Stage drafts</button>`);
+      }
       if (state.modal === 'album-preferences') return dialogWrap('Release preferences',renderAlbumPreferences());
 
       if (state.modal === 'album-match') {
@@ -3119,7 +3187,7 @@
       const same = state.modal && state.modal === state.shownModal;
       const scrolls = same ? [...document.querySelectorAll('#app [class*="overflow-y-auto"]')].map(e => e.scrollTop) : [];
       // Preferences are long lists: open them at full height
-      if (!same) state.sheetExpanded = ['preferences','pref-page'].includes(state.modal);
+      if (!same) state.sheetExpanded = ['preferences','pref-page','from-filenames'].includes(state.modal);
       // Selecting a row redraws the screen: keep the list's place and don't replay the selection bar
       const place = () => [state.view, state.libMode, state.libScope?.name, state.activeWsId, state.wsFilter, state.libFilter].join('|');
       const lists = () => [...document.querySelectorAll('#app [class*="overflow-y-auto"]')].filter(e => !e.closest('.z-40'));

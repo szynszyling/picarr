@@ -51,7 +51,7 @@ have yet. **Not applicable** belongs to a desktop program.
 | Delete files (trash) | To do | |
 | Open in browser | Done | MusicBrainz links on each track's Info tab |
 | File information | Done | |
-| Tags from file names | To do | |
+| Tags from file names | Done | Preview, then drafts |
 | Look up by disc ID from logs or tags | To do | |
 | Look up by ISRC | To do | |
 | Show cover art in full | To do | |
