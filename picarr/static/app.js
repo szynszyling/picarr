@@ -1922,16 +1922,22 @@
     }
 
     function renderReviewItems(items) {
+      const shown = values => values == null ? '—' : [].concat(values).join('; ');
+      function changes(t) {
+        const lines = Object.keys(t.patch || {}).map(key => `<div class="tag-change">
+          <span class="text-slate-500">${esc(key)}</span>
+          <span><span class="text-slate-500 line-through">${esc(shown(t.before?.[key]))}</span>
+          → <span class="text-emerald-500">${esc(shown(t.patch[key]))}</span></span></div>`);
+        if (t.artwork) lines.push(`<div class="tag-change"><span class="text-slate-500">cover</span><span class="text-emerald-500">${t.artwork==='remove'?'Front cover removed':'New front cover'}</span></div>`);
+        return lines.join('');
+      }
       function rows(group) {
         return group.map(t => `
-              <div class="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2 text-xs">
+              <div class="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-1.5 text-xs">
                 <div class="font-semibold truncate">${esc(t.title || t.path?.split('/').pop())}</div>
-                <div class="font-mono text-[10px] text-slate-400 truncate">${esc(t.path)} ${t.destination ? '→ '+esc(t.destination) : ''}</div>
-                <div class="flex items-center gap-2 font-mono text-[11px]">
-                  <span class="px-2 py-0.5 rounded bg-rose-100 dark:bg-rose-900/40 text-rose-700 dark:text-rose-300 line-through">${esc(JSON.stringify(t.before))}</span>
-                  <span>→</span>
-                  <span class="px-2 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300">${esc(JSON.stringify(t.patch))}${t.conflict ? ' · Conflict or unavailable file' : ''}</span>
-                </div>
+                <div class="font-mono text-[10px] text-slate-400 break-all">${esc(t.path)} ${t.destination ? '→ '+esc(t.destination) : ''}</div>
+                ${changes(t)}
+                ${t.conflict ? '<p class="text-rose-500">Conflict or unavailable file</p>' : ''}
               </div>
             `).join('');
       }
@@ -1944,7 +1950,7 @@
       return [...groups].map(([id,group])=>{
         const album = workspaceAlbums.find(entry=>entry.id===id);
         const title = album?.title || (state.libScope?.id===id?state.libScope.name:'Album');
-        return `<details class="p-2 rounded-xl border border-slate-700"><summary class="text-xs font-bold">${esc(title)} · ${group.length} files</summary>${rows(group)}</details>`;
+        return `<details class="p-2 rounded-xl border border-slate-700" ${groups.size===1?'open':''}><summary class="text-xs font-bold">${esc(title)} · ${plural(group.length,'file')}</summary>${rows(group)}</details>`;
       }).join('');
     }
 
@@ -2365,7 +2371,7 @@
               ${icons.alertTriangle}
               <div><strong>${isRollback?'Rollback writes reverse tags:':'Commit writes directly to media files:'}</strong> A batch can succeed for some files and fail for others. Unsuccessful drafts remain visible.</div>
             </div>
-            ${albumCount ? `<p class="text-xs">${albumCount} albums · ${count} files</p>` : ''}
+            ${albumCount ? `<p class="text-xs">${plural(albumCount,'album')} · ${plural(count,'file')}</p>` : ''}
             ${renderReviewItems(items)}
           </div>
         `, `
@@ -3199,8 +3205,6 @@
       // A sheet that is already open should redraw in place: no replayed animation, same scroll
       const same = state.modal && state.modal === state.shownModal;
       const scrolls = same ? [...document.querySelectorAll('#app [class*="overflow-y-auto"]')].map(e => e.scrollTop) : [];
-      // Preferences are long lists: open them at full height
-      if (!same) state.sheetExpanded = ['preferences','pref-page','from-filenames'].includes(state.modal);
       // Selecting a row redraws the screen: keep the list's place and don't replay the selection bar
       const place = () => [state.view, state.libMode, state.libScope?.name, state.activeWsId, state.wsFilter, state.libFilter].join('|');
       const lists = () => [...document.querySelectorAll('#app [class*="overflow-y-auto"]')].filter(e => !e.closest('.z-40'));
@@ -3208,6 +3212,8 @@
       const tops = samePlace ? lists().map(e => e.scrollTop) : [];
       const hadBar = [...document.querySelectorAll('#app .drag-sheet')].some(e => !e.closest('.z-40'));
       renderScreen();
+      // Full-screen sheets hold long content: open them at full height
+      if (!same) state.sheetExpanded = Boolean(document.querySelector('#app .z-40 > .h-full'));
       lists().forEach((e, i) => e.scrollTop = tops[i] || 0);
       state.shownPlace = place();
       if (hadBar && samePlace) document.querySelectorAll('#app .animate-slide-up').forEach(e => {

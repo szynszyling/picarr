@@ -378,3 +378,10 @@
   background: rgb(27 145 213);
   color: #fff;
 }
+
+.tag-change {
+  display: grid;
+  grid-template-columns: minmax(0, 7rem) minmax(0, 1fr);
+  gap: .5rem;
+  overflow-wrap: anywhere;
+}
