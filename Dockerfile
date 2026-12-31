@@ -9,6 +9,7 @@ RUN pip install --no-cache-dir --require-hashes -r /app/picard/requirements.txt 
 COPY picard/picard /app/picard/picard
 COPY picard/COPYING.txt picard/AUTHORS.txt /app/picard/
 COPY picarr /app/picarr
+COPY LICENSE CREDITS.md /app/
 ENV PYTHONPATH=/app/picard PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \
     QT_QPA_PLATFORM=offscreen PICARR_BIND=0.0.0.0 HOME=/config XDG_CACHE_HOME=/config/cache \
     PICARR_DATA=/state PICARR_CONFIG=/config PICARR_ARTWORK=/artwork

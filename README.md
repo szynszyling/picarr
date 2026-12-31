@@ -1,10 +1,28 @@
 # Picarr
 
-Picarr is a mobile-first web application for indexing and tagging a music library. It uses MusicBrainz Picard's headless runtime, format handlers, MusicBrainz client and metadata comparison. Picarr has its own interface and is independent of MetaBrainz.
+Picarr is a mobile-first web application for indexing and tagging a music library. It is built on [MusicBrainz Picard](https://picard.musicbrainz.org/), created by the Picard developers and the [MetaBrainz Foundation](https://metabrainz.org/), and uses Picard's headless runtime, format handlers, MusicBrainz client and metadata comparison. Picarr has its own interface and is an independent project, not affiliated with or endorsed by MetaBrainz. See [CREDITS.md](CREDITS.md).
+
+## Get the code
+
+Picard is a git submodule, so clone with `--recurse-submodules`. A plain clone or a ZIP download leaves `picard/` empty and the app will not run.
+
+```bash
+git clone --recurse-submodules https://github.com/szynszyling/picarr.git
+cd picarr
+```
+
+If you already cloned without it, run `git submodule update --init`.
 
 ## Run locally with a disposable library
 
-From the directory containing this README, use the existing Picard virtual environment. For a fresh checkout, run `git submodule update --init` and install the pinned dependencies into a Python 3.10+ environment using `pip install --require-hashes -r picard/requirements.txt -r picarr/requirements-search.txt`. The app currently targets Linux.
+Picarr needs Linux and Python 3.10 or later. From the project directory, install the pinned dependencies:
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install --require-hashes -r picard/requirements.txt -r picarr/requirements-search.txt
+```
+
+Then start Picarr against copies of two test files:
 
 ```bash
 demo="$(mktemp -d)"
@@ -13,7 +31,7 @@ cp picard/test/data/test.{mp3,flac} "$demo/music/"
 PICARR_DATA="$demo/state" \
 XDG_CACHE_HOME="$demo/cache" \
 PICARR_ROOTS="{\"Test library\":\"$demo/music\"}" \
-PYTHONPATH=picard picard/.venv/bin/python -m picarr
+PYTHONPATH=picard .venv/bin/python -m picarr
 ```
 
 Open [Picarr locally](http://127.0.0.1:8080). In **Activity**, scan **Test library**. In **Library**, open an album or switch to **Tracks**, select tracks and add them to a workspace. Edit a track, stage a draft, then reload to see it again. Choose **Review** to see the before and after values. **Commit** writes to the fixture copies and reports results in **Activity**. Enter one value per line in the editor. Clearing a field stages its removal.
@@ -37,11 +55,12 @@ Commits recheck the reviewed revisions and file identity. They copy the audio to
 ## Verification
 
 ```bash
-PYTHONPATH=picard picard/.venv/bin/python -m pytest -q tests
-(cd picard && QT_QPA_PLATFORM=offscreen .venv/bin/pytest -q \
+.venv/bin/pip install pytest ruff
+PYTHONPATH=picard QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q tests
+(cd picard && QT_QPA_PLATFORM=offscreen ../.venv/bin/python -m pytest -q \
   test/test_metadata.py test/test_clustering.py test/test_cluster_lookup.py test/formats)
-picard/.venv/bin/ruff check picarr tests
-picard/.venv/bin/ruff format --check picarr tests
+.venv/bin/ruff check picarr tests
+.venv/bin/ruff format --check picarr tests
 node --check picarr/static/app.js
 ```
 
@@ -130,13 +149,13 @@ A Qt-inspired aesthetic is a future design direction. The current mobile-first w
 
 ## Source and attribution
 
-The upstream checkout is MusicBrainz Picard at commit `61277272438e28b230a73f899e6f3777503e9c81`. The original `picard/picard/webapi/` prototype remains in the workspace. The new Picarr entry point is `python -m picarr`. Picarr's Python source is GPL-2.0-or-later. Keep the upstream notices and the corresponding source with redistributed builds. [Picard licence](picard/COPYING.txt) · [Picard contributors](picard/AUTHORS.txt)
+See [CREDITS.md](CREDITS.md). The upstream checkout is MusicBrainz Picard at commit `61277272438e28b230a73f899e6f3777503e9c81`. The Picarr entry point is `python -m picarr`. Picarr's Python source is GPL-2.0-or-later ([LICENSE](LICENSE)). Keep the upstream notices and the corresponding source with redistributed builds. [Picard licence](picard/COPYING.txt) · [Picard contributors](picard/AUTHORS.txt)
 
 ## Benchmarks
 
-Run `PYTHONPATH=. picard/.venv/bin/python tests/benchmark_index.py` for the index-only benchmark. On an Intel Core i5-7500 with Linux 6.12 and local ext4, a synthetic 10k-row index reopened in 0.4 ms. Median first page and search-miss times were 0.11 ms and 2.14 ms. At 100k rows, reopening took 0.4 ms and the two queries took 0.11 ms and 22.23 ms. The 40-row first-page JSON was about 7.7 KB. These measurements cover the SQLite track query and Python serialization, excluding network and browser time. A separate Chromium check at 390 CSS pixels browsed the 100k-track fixture in 40-track pages, found the final track by search, and rendered tag text containing HTML literally.
+Run `PYTHONPATH=. .venv/bin/python tests/benchmark_index.py` for the index-only benchmark. On an Intel Core i5-7500 with Linux 6.12 and local ext4, a synthetic 10k-row index reopened in 0.4 ms. Median first page and search-miss times were 0.11 ms and 2.14 ms. At 100k rows, reopening took 0.4 ms and the two queries took 0.11 ms and 22.23 ms. The 40-row first-page JSON was about 7.7 KB. These measurements cover the SQLite track query and Python serialization, excluding network and browser time. A separate Chromium check at 390 CSS pixels browsed the 100k-track fixture in 40-track pages, found the final track by search, and rendered tag text containing HTML literally.
 
-Run `PYTHONPATH=picard picard/.venv/bin/python tests/benchmark_audio.py` for the audio scan benchmark. Separately, 200 disposable MP3 and FLAC fixture copies totaling 0.93 MB took 499 ms to index and 378 ms to rescan, including job polling. The incremental scan skipped all 200 audio tag reads. Readiness after a restart took 365 ms, and the service peaked at about 79 MiB resident memory. These small files and local storage do not model throughput on a NAS.
+Run `PYTHONPATH=picard .venv/bin/python tests/benchmark_audio.py` for the audio scan benchmark. Separately, 200 disposable MP3 and FLAC fixture copies totaling 0.93 MB took 499 ms to index and 378 ms to rescan, including job polling. The incremental scan skipped all 200 audio tag reads. Readiness after a restart took 365 ms, and the service peaked at about 79 MiB resident memory. These small files and local storage do not model throughput on a NAS.
 
 ## Milestone record
 
