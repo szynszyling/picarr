@@ -297,6 +297,8 @@
         : '';
     }
 
+    const plural = (count, word) => `${count} ${word}${count===1?'':'s'}`;
+
     function albumGroups() {
       const groups = new Map();
       const add = (artist, album, cover, n, id, drafts, matchDraft, accepted, musicbrainz_diff) => {
@@ -311,7 +313,7 @@
       const searching = Boolean(state.libSearch.trim()) || ['drafts','accepted'].includes(state.libFilter);
       return `
         <div class="flex items-center justify-between text-xs text-slate-500">
-          <span>${groups.length} artists, ${total} albums</span>
+          <span>${plural(groups.length,'artist')}, ${plural(total,'album')}</span>
           <button ${listen("click", function(event) { toggleAllArtists() })} class="px-2 font-semibold text-indigo-600 dark:text-indigo-400">Expand or collapse all</button>
         </div>
         <div class="flex flex-wrap gap-2">
@@ -326,7 +328,7 @@
         </div>
         <div id="album-list" class="-mx-4 divide-y divide-slate-200 dark:divide-slate-800">
           ${groups.map(([artist, albums]) => `
-            <details data-artist="${esc(artist)}" ${searching || openArtists.has(artist) ? 'open' : ''} ${listen("toggle", function(event) { if(!state.libSearch.trim()) openArtists[this.open?'add':'delete'](this.dataset.artist) })}>
+            <details data-artist="${esc(artist)}" ${searching || groups.length===1 || openArtists.has(artist) ? 'open' : ''} ${listen("toggle", function(event) { if(!state.libSearch.trim()) openArtists[this.open?'add':'delete'](this.dataset.artist) })}>
               <summary class="flex items-center gap-2 min-h-[32px] px-3">
                 <span class="chev text-slate-400">${icons.chevronRight}</span>
                 <span class="flex-1 min-w-0 truncate text-sm font-semibold">${esc(artist)}</span>
@@ -363,14 +365,19 @@
       }
       const groups = [...byArtist].sort(([a],[b]) => a.localeCompare(b));
       const searching = Boolean(state.libSearch.trim()) || inOpenAlbum();
+      // An album by one artist is just its track list
+      if (inOpenAlbum() && groups.length === 1) return `
+        <div id="track-list" class="-mx-4 divide-y divide-slate-200 dark:divide-slate-800">
+          ${groups[0][1].map(t => trackRow(t, state.libSelected.has(t.id), 'toggleLibSelect')).join('')}
+        </div>`;
       return `
         <div class="flex items-center justify-between text-xs text-slate-500">
-          <span>${groups.length} artists, ${tracks.length} tracks</span>
+          <span>${plural(groups.length,'artist')}, ${plural(tracks.length,'track')}</span>
           <button ${listen("click", () => toggleAllArtists('#track-list'))} class="px-2 font-semibold text-indigo-600 dark:text-indigo-400">Expand or collapse all</button>
         </div>
         <div id="track-list" class="-mx-4 divide-y divide-slate-200 dark:divide-slate-800">
           ${groups.map(([artist, items]) => `
-            <details data-artist="${esc(artist)}" ${searching || openTrackArtists.has(artist) ? 'open' : ''} ${listen("toggle", function() {
+            <details data-artist="${esc(artist)}" ${searching || groups.length===1 || openTrackArtists.has(artist) ? 'open' : ''} ${listen("toggle", function() {
               if (!searching) openTrackArtists[this.open ? 'add' : 'delete'](artist);
             })}>
               <summary class="flex items-center gap-2 min-h-[32px] px-3">
@@ -427,7 +434,10 @@
                 <p class="text-xs text-slate-500">Try clearing filters or searching a different title.</p>
                 <button ${listen("click", async function(event) { state.libDemoState='normal'; state.libSearch=''; state.libFilter='all'; await refresh() })} class="mt-2 px-4 py-2 rounded-xl bg-slate-200 dark:bg-slate-800 text-xs font-semibold">Clear filters</button>
               </div>
-            ` : state.libMode === 'albums' && !state.libScope ? renderAlbumsByArtist() : state.libMode === 'folders' && !state.libScope ? folders.map(f=>`<button data-folder="${esc(f)}" ${listen("click", async function(event) { await openFolder(this.dataset.folder) })} class="w-full text-left py-2 border-b border-slate-700 text-xs break-all">${esc(f)} <span class="text-slate-400">· ${tracks.filter(t=>t.path.split('/').slice(0,-1).join('/')===f).length} tracks</span></button>`).join('') : state.libMode === 'artists' && !state.libScope ? artists.map(a => `
+            ` : state.libMode === 'albums' && !state.libScope ? renderAlbumsByArtist() : state.libMode === 'folders' && !state.libScope ? `<div class="pref-group">${folders.map(f=>`<div class="pref-item">
+              <button data-folder="${esc(f.folder)}" ${listen("click", async function(event) { await openFolder(this.dataset.folder) })} class="pref-row w-full text-left">
+                <span class="pref-label">${esc(f.folder || 'Root folder')}<small>${plural(f.count,'track')}</small></span><span aria-hidden="true">›</span>
+              </button></div>`).join('')}</div>` : state.libMode === 'artists' && !state.libScope ? artists.map(a => `
               <div data-row class="flex items-center gap-3 p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/60">
                 <div class="w-10 h-10 rounded-full bg-indigo-100 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-300 font-bold text-sm flex items-center justify-center shrink-0">${esc(a.name[0])}</div>
                 <div class="flex-1 min-w-0">
@@ -445,7 +455,7 @@
               <button ${listen("click", async function(event) { await pageTo('lib', 1) })} class="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 font-medium">Next page</button>
             </div>
             ` : ''}
-            <div class="flex justify-between text-xs text-slate-500"><span>${libraryTrackCount} indexed tracks</span><button ${listen("click", toggleDensity)} class="text-indigo-400">${state.compact?'Comfortable rows':'Compact rows'}</button></div>
+            <div class="flex justify-between text-xs text-slate-500"><span>${plural(libraryTrackCount,'indexed track')}</span><button ${listen("click", toggleDensity)} class="text-indigo-400">${state.compact?'Comfortable rows':'Compact rows'}</button></div>
       `;
     }
 
@@ -489,7 +499,7 @@
                   ${listen("compositionstart", beginLibraryComposition)}
                   ${listen("compositionend", function() { libraryComposing = false; searchLibrary(this.value); })}
                   ${listen("input", function(event) { if (!event.isComposing && !libraryComposing) searchLibrary(this.value); })}
-                  placeholder="Search tracks, albums, 日本語…" class="w-full pl-9 pr-8 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm focus:bg-white dark:focus:bg-slate-900 border border-transparent focus:border-indigo-500 transition" />
+                  placeholder="Search library, 日本語…" class="w-full pl-9 pr-8 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm focus:bg-white dark:focus:bg-slate-900 border border-transparent focus:border-indigo-500 transition" />
                 <span class="absolute left-3 inset-y-0 flex items-center text-slate-400">${icons.search}</span>
                 <button id="library-clear-search" type="button" aria-label="Clear search" ${state.libSearch ? '' : 'hidden'}
                   ${listen("pointerdown", event => event.preventDefault())}
@@ -547,28 +557,7 @@
                 </div>
                 ${state.libScope.type!=='album' ? `<button ${listen("click", async function(event) { state.libScope=null; state.libMode='tracks'; await refresh() })} class="shrink-0 px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-indigo-200 dark:border-indigo-800 text-xs font-semibold text-indigo-700 dark:text-indigo-300 shadow-sm">Browse all tracks</button>` : ''}
               </div>
-              ${state.libScope.type==='album' ? `
-                <div class="grid grid-cols-2 gap-2 mt-2.5">
-                  <button ${listen("click", function(event) { return openBulk(state.libScope.id) })} class="px-3 py-2 rounded-xl bg-white dark:bg-slate-800 border border-indigo-200 dark:border-indigo-800 text-xs font-semibold text-indigo-700 dark:text-indigo-300 flex items-center justify-center gap-1.5">${icons.edit} Edit whole album</button>
-                  ${!workspaceAlbums.some(album=>album.id===state.libScope.id && album.local_only) ? albumButton('Lookup album', () => lookupAlbums([state.libScope.id]),true) : ''}
-                  ${workspaceAlbums.some(album=>album.id===state.libScope.id && !album.local_only && ['ready','attention','accepted'].includes(album.state))
-                    ? albumButton('View album match', () => openAlbumProposal(state.libScope.id),true) : ''}
-                  ${albumButton('Album actions', () => openAlbumOperation([state.libScope.id]))}
-                  ${!workspaceAlbums.some(album=>album.id===state.libScope.id && album.local_only) ? albumButton('Check release ID and cover', () => openAlbumOperation([state.libScope.id],'audit')) : ''}
-
-                  ${albumButton(workspaceAlbums.find(album=>album.id===state.libScope.id)?.local_only?'Enable lookup':'Manage locally', async () => {
-                    const album=workspaceAlbums.find(item=>item.id===state.libScope.id);
-                    await albumAction('add',[state.libScope.id]);
-                    await albumAction('policy',[state.libScope.id],{local_only:!album?.local_only});
-                    await refresh();
-                  })}
-
-                  ${albumButton('Release preferences', openAlbumPreferences)}
-
-                  <button ${listen("click", async () => openReview(undefined, state.libScope.id))} class="px-3 py-2 rounded-xl bg-white dark:bg-slate-800 border border-indigo-200 dark:border-indigo-800 text-xs font-semibold">Review album changes</button>
-                  <button ${listen("click", async function(event) { await addAlbumToWorkspace() })} class="px-3 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold flex items-center justify-center gap-1.5 shadow-sm">${icons.plus} Add album to WS</button>
-                </div>
-              ` : ''}
+              ${state.libScope.type==='album' ? libraryAlbumToolbar() : ''}
             </div>
           ` : ''}
 
@@ -744,8 +733,25 @@
       }
     }
 
-    function workspaceTool(label, icon, action) {
-      return `<button type="button" class="workspace-tool" ${listen("click", async () => action())}>
+    function libraryAlbumToolbar() {
+      const id = state.libScope.id;
+      const album = workspaceAlbums.find(entry=>entry.id===id);
+      const matched = album && !album.local_only && ['ready','attention','accepted'].includes(album.state);
+      const drafts = state.tracks.filter(t=>t.status==='draft').length;
+      return `
+        <div class="workspace-toolbar mt-2.5">
+          ${album?.local_only ? workspaceTool('Enable lookup','picard-auto-tag', () => setAlbumLocalManagement([id],false))
+            : matched ? workspaceTool('View match','lookup-musicbrainz', () => openAlbumProposal(id), true)
+            : workspaceTool('Lookup','picard-auto-tag', () => lookupAlbums([id]), true)}
+          ${workspaceTool('Edit','picard-edit-tags', () => openBulk(id))}
+          ${workspaceTool('Add to WS','folder', addAlbumToWorkspace)}
+          ${workspaceTool('More',null, () => openAlbumOperation([id]))}
+        </div>
+        ${drafts ? `<button ${listen("click", async () => openReview(undefined, id))} class="mt-2 w-full py-2.5 rounded-xl bg-amber-500 text-white text-xs font-semibold">Review ${plural(drafts,'draft')}</button>` : ''}`;
+    }
+
+    function workspaceTool(label, icon, action, primary = false) {
+      return `<button type="button" class="workspace-tool${primary?' primary':''}" ${listen("click", async () => action())}>
         ${icon ? picardActionIcon(icon) : '<span aria-hidden="true" class="workspace-more-icon">⋯</span>'}
         <span>${esc(label)}</span>
       </button>`;
@@ -784,10 +790,10 @@
               <button title="New workspace" ${listen("click", () => { state.modal='new-workspace'; render(); })} class="px-3 bg-indigo-50 dark:bg-indigo-950">${icons.plus}</button>
               <button title="Import & Export" ${listen("click", () => { state.modal='ws-menu'; render(); })} class="px-3 bg-slate-100 dark:bg-slate-800">${icons.moreVertical}</button>
             </div>
-            <div class="flex flex-wrap gap-2">
+            <div class="grid grid-cols-3 gap-2">
               ${tabs.map(([filter,label]) => `<button type="button" aria-pressed="${workspaceAlbumFilter===filter}"
                 ${listen("click", () => { workspaceAlbumFilter=filter; render(); })}
-                class="px-3 py-2 rounded-xl text-xs font-semibold ${workspaceAlbumFilter===filter?'bg-indigo-600 text-white':'bg-slate-100 dark:bg-slate-700'}">${esc(label)}</button>`).join('')}
+                class="px-1 py-2 rounded-xl text-xs font-semibold ${workspaceAlbumFilter===filter?'bg-indigo-600 text-white':'bg-slate-100 dark:bg-slate-700'}">${esc(label)}</button>`).join('')}
             </div>
           </div>
           <div class="flex-1 min-h-0 overflow-y-auto px-4 py-3 space-y-2">
@@ -1184,6 +1190,13 @@
           [albumCommands.filenames[0], albumCommands.filenames[1], () => openFilenames(current.albums)]]],
         ['Artwork', [...(lookupEnabled.length ? [command('artwork')] : []), command('upload'),
           ...(lookupEnabled.length ? [command('audit')] : [])]],
+        ...(state.view === 'workspace' ? [] : [['Album', [
+          ['Review album changes','document-save', async () => {
+            await closeModal();
+            await openReview(undefined, current.albums[0]);
+          }],
+          ['Release preferences','media-optical', openAlbumPreferences]
+        ]]]),
         ['History', [['Review rollback','view-refresh', () => reviewAlbumRollback(current.albums)]]]
       ];
       return groups.filter(([,items]) => items.length).map(([title,items]) => `<section class="album-action-group">
@@ -1551,7 +1564,7 @@
             </div>
           </div>
 
-          ${state.mbState === 'loading' ? `<p class="text-xs text-slate-500" role="status">Loading MusicBrainz…</p>` : state.mbState === 'empty' ? `<p class="text-xs text-slate-500">No results</p>` : state.mbMappingOpen ? `
+          ${state.mbState === 'loading' ? `<p class="text-xs text-slate-500" role="status">Loading MusicBrainz…</p>` : state.mbState === 'empty' ? `<p class="text-xs text-slate-500">No results</p>` : !state.mbMappingOpen && !state.mbQuery.trim() ? `<p class="py-10 text-center text-xs text-slate-500">Search MusicBrainz by title or artist, or paste a MusicBrainz ID. To match a whole album, open it in the Library and choose Lookup.</p>` : state.mbMappingOpen ? `
             <!-- Mapping View -->
             <div class="space-y-3 animate-fade-in">
               <div class="p-3 rounded-2xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-900">
@@ -1621,9 +1634,9 @@
                 <div class="flex items-start justify-between gap-2">
                   <div class="min-w-0">
                     <div class="text-sm font-semibold truncate">${esc(r.label)}</div>
-                    <div class="text-[11px] text-slate-500">${esc(r.state)} · Last scan: ${esc(r.lastScan)}</div>
+                    <div class="text-[11px] text-slate-500">Last scan: ${esc(r.lastScan)}</div>
                   </div>
-                  <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold ${r.avail==='Available'?'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300':'bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300'}">${r.avail}</span>
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold ${r.avail==='Available'?'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300':r.avail==='Offline'?'bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300':'bg-slate-100 dark:bg-slate-700'}">${r.avail}</span>
                 </div>
                 <div class="grid grid-cols-3 gap-1.5">
                   <button ${listen("click", async function(event) { await triggerScan(r.id,'Scan') })} class="py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold">Scan</button>
@@ -1643,7 +1656,7 @@
             ${state.accessMode === 'password-protected' ? `
               <button ${listen("click", function(event) { download('/api/v1/backup') })} class="w-full py-2.5 rounded-xl bg-slate-900 dark:bg-indigo-600 text-white text-xs font-semibold flex items-center justify-center gap-1.5">${icons.download} Download database backup</button>
             ` : `
-              <div class="p-2.5 rounded-xl bg-slate-100 dark:bg-slate-900 font-mono text-[11px] text-slate-600 dark:text-slate-300">Host backup route: <span class="text-indigo-600 dark:text-indigo-400">GET /admin/backup</span></div>
+              <p class="text-xs text-slate-500">Without a password, back up from the server: <span class="font-mono break-all">python3 -m picarr.backup</span> (see the README).</p>
             `}
           </section>
 
@@ -2495,7 +2508,7 @@
             workspaceAlbums = info.items;
           }
           liveArtists = mode === 'artists' ? result.items.map(a => ({name:a.artist,count:a.count})) : [];
-          liveFolders = mode === 'folders' ? result.items.map(f => f.folder) : [];
+          liveFolders = mode === 'folders' ? result.items : [];
           state.libDemoState = result.items.length ? 'normal' : state.libSearch || status ? 'no-results' : 'empty';
         } else if (state.view === 'workspace') {
           if (!workspaceTracksMode) {
@@ -2519,7 +2532,7 @@
           const [roots, history] = await Promise.all([api('roots'), api('jobs/history?' + query({after:cursors.job.at(-1)}))]);
           if (version !== refreshVersion) return;
           next.job = history.after;
-          state.roots = roots.map(r => ({id:r.id,label:r.label,avail:r.state === 'available' ? 'Available' : r.state === 'offline' ? 'Offline' : r.state,
+          state.roots = roots.map(r => ({id:r.id,label:r.label,avail:r.state === 'available' ? 'Available' : r.state === 'offline' ? 'Offline' : r.state === 'unknown' ? 'Not checked yet' : r.state,
             state:r.scan_paused ? 'Paused' : r.state,lastScan:r.scanned ? new Date(r.scanned*1000).toLocaleString() : 'Never',paused:r.scan_paused}));
           const jobs = history.items.map(showJob);
           const same = JSON.stringify(jobs) === JSON.stringify(state.jobs);

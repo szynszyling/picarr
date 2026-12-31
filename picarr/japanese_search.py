@@ -5,8 +5,6 @@ import re
 from functools import lru_cache
 from threading import local
 
-from pykakasi import kakasi
-
 _JAPANESE = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]")
 _VOWELS = re.compile(r"ou|oo|uu")
 _READERS = local()
@@ -19,6 +17,9 @@ def _short_romaji(text):
 @lru_cache(maxsize=16_384)
 def _readings(text):
     if not hasattr(_READERS, "converter"):
+        # Imported on first use so host tools such as the backup need no extras.
+        from pykakasi import kakasi
+
         _READERS.converter = kakasi()
     parts = _READERS.converter.convert(text)
     hiragana = "".join(part["hira"] for part in parts).casefold()

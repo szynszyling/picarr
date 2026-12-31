@@ -372,3 +372,9 @@
 #app button:disabled {
   opacity: .45;
 }
+
+#app .workspace-tool.primary {
+  border-color: transparent;
+  background: rgb(27 145 213);
+  color: #fff;
+}
