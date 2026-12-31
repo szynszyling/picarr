@@ -539,6 +539,8 @@ class Worker:
                     errno.EDQUOT,
                 }:
                     error = "Not enough disk space or quota for a verified replacement."
+                elif isinstance(exc, OSError) and exc.errno == errno.EROFS:
+                    error = "The music folder is read-only. Nothing was changed."
                 with self.store.connect(write=True) as db:
                     db.execute(
                         "INSERT OR REPLACE INTO job_items VALUES (?,?,?,?)",

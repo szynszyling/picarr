@@ -43,6 +43,16 @@ DIGEST = re.compile(r"[0-9a-f]{64}")
 MBID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
 
+# Drafts whose most recent commit did not write them.
+ALBUM_UNSAVED = """
+    (SELECT COUNT(*) FROM files AS draft WHERE draft.group_id=albums.id
+    AND (draft.patch IS NOT NULL OR draft.art_patch IS NOT NULL)
+    AND (SELECT job_items.state FROM job_items JOIN jobs ON jobs.id=job_items.job
+        WHERE job_items.file=draft.id AND jobs.kind='commit'
+        ORDER BY jobs.created DESC LIMIT 1) != 'written')
+"""
+
+
 # Use readings saved by the worker, deriving them only for rows not yet covered.
 SEARCH = (
     "picarr_search_matches({0}.search,?,"
@@ -531,7 +541,9 @@ class Handler(BaseHTTPRequestHandler):
                     + ALBUM_COVER_DIFF.format(workspace="album_workspace.workspace")
                     + " AS cover_diff,"
                     "(SELECT COUNT(*) FROM files WHERE group_id=albums.id AND "
-                    "(patch IS NOT NULL OR art_patch IS NOT NULL)) AS drafts "
+                    "(patch IS NOT NULL OR art_patch IS NOT NULL)) AS drafts,"
+                    + ALBUM_UNSAVED
+                    + " AS unsaved "
                     "FROM album_workspace JOIN albums ON albums.id=album_workspace.album "
                     "LEFT JOIN album_proposals ON album_proposals.workspace=album_workspace.workspace "
                     "AND album_proposals.album=albums.id LEFT JOIN album_policy ON album_policy.album=albums.id "
@@ -861,10 +873,14 @@ class Handler(BaseHTTPRequestHandler):
                 if row:
                     result = self.job(row)
                     rows = db.execute(
+                        # Failures come first so that large jobs do not bury them.
                         "SELECT job_items.file,job_items.state,job_items.error,files.path "
                         "FROM job_items LEFT JOIN files ON files.id=job_items.file "
-                        "WHERE job=? AND job_items.file>? ORDER BY job_items.file LIMIT 101",
-                        (route[1], cursor),
+                        "WHERE job=? AND (job_items.state='written',job_items.file)>"
+                        "(COALESCE((SELECT state='written' FROM job_items "
+                        "WHERE job=? AND file=?),-1),?) "
+                        "ORDER BY job_items.state='written',job_items.file LIMIT 101",
+                        (route[1], route[1], cursor, cursor),
                     ).fetchall()
                     result["items"] = [dict(item) for item in rows[:100]]
                     result["items_after"] = (

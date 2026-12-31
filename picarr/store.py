@@ -68,6 +68,7 @@ PRAGMA user_version=1;
 EXTRAS = """
 CREATE TABLE IF NOT EXISTS search_readings(search TEXT PRIMARY KEY, readings TEXT NOT NULL)
     WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS job_items_file ON job_items(file);
 CREATE INDEX IF NOT EXISTS files_same_track ON files(artist,title,album);
 CREATE INDEX IF NOT EXISTS files_title_sort ON files(picarr_normalize(title),id);
 CREATE INDEX IF NOT EXISTS files_artist_sort ON files(picarr_normalize(artist),id);

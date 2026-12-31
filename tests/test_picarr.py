@@ -2289,3 +2289,128 @@ def test_search_readings_are_saved_while_idle(service):
 
     eventually(saved)
     assert len(service.request("library/files?q=naitomea")["items"]) == 1
+
+
+def vorbis_file(service, name, **tags):
+    path = service.root / name
+    shutil.copyfile(FIXTURES / "test.flac", path)
+    audio = FLAC(path)
+    for key, value in tags.items():
+        audio[key] = [value]
+    audio.save()
+    return path
+
+
+def stage_and_commit(service, patches):
+    service.scan()
+    files = {row["path"]: row["id"] for row in service.files()}
+    for name, patch in patches.items():
+        service.edit(service.request("files/" + files[name]), patch)
+    ids = [files[name] for name in patches]
+    plan = service.request("changes/preview", "POST", {"files": ids})["plan"]
+    key = f"commit-{time.monotonic_ns()}"
+    return service.job("changes/commit", {"plan": plan, "key": key})
+
+
+def test_text_rating_is_left_in_place_when_saving(service):
+    path = vorbis_file(service, "clean.flac", rating="Clean")
+    result = stage_and_commit(service, {"clean.flac": {"title": ["Saved"]}})
+    assert result["progress"] == {"written": 1, "failed": 0}, result
+    assert FLAC(path)["title"] == ["Saved"]
+    assert FLAC(path)["rating"] == ["Clean"]
+
+
+@pytest.mark.parametrize(
+    "lyrics",
+    [{"lyrics": "歌詞", "unsyncedlyrics": "歌詞"}, {"unsyncedlyrics": "歌詞"}],
+    ids=["both-fields", "unsynced-only"],
+)
+def test_unedited_lyrics_fields_are_not_rewritten(service, lyrics):
+    path = vorbis_file(service, "words.flac", **lyrics)
+    result = stage_and_commit(service, {"words.flac": {"title": ["Saved"]}})
+    assert result["progress"] == {"written": 1, "failed": 0}, result
+    saved = FLAC(path)
+    assert saved["title"] == ["Saved"]
+    assert {
+        key: saved[key] for key in ("lyrics", "unsyncedlyrics") if key in saved
+    } == {key: [value] for key, value in lyrics.items()}
+
+
+@pytest.mark.parametrize("edited", [["新しい"], None], ids=["replace", "remove"])
+def test_edited_lyrics_leave_one_field(service, edited):
+    path = vorbis_file(service, "words.flac", lyrics="古い", unsyncedlyrics="古い")
+    result = stage_and_commit(service, {"words.flac": {"lyrics": edited}})
+    assert result["progress"] == {"written": 1, "failed": 0}, result
+    saved = FLAC(path)
+    assert "unsyncedlyrics" not in saved
+    assert saved.get("lyrics") == edited
+
+
+def test_workspace_counts_drafts_that_were_not_saved(service):
+    folder = service.root / "album"
+    folder.mkdir()
+    for path in [path for path in service.root.iterdir() if path.is_file()]:
+        path.rename(folder / path.name)
+    service.scan()
+    files = sorted(service.files(), key=lambda row: row["path"])
+    album = files[0]["group_id"]
+    ids = [row["id"] for row in files if row["group_id"] == album]
+    service.request(
+        "workspaces/default/items",
+        "POST",
+        {"action": "add_album", "album": album, "revision": 0},
+    )
+
+    def unsaved():
+        items = service.request("album-workspaces/default")["items"]
+        return next(item["unsaved"] for item in items if item["id"] == album)
+
+    for file_id in ids:
+        service.edit(service.request("files/" + file_id), {"title": ["Later"]})
+    assert unsaved() == 0
+    locked = service.root / files[0]["path"]  # one of the two tracks
+    locked.chmod(0o444)
+    plan = service.request("changes/preview", "POST", {"files": ids})["plan"]
+    result = service.job("changes/commit", {"plan": plan, "key": "locked-commit"})
+    assert result["progress"]["failed"] == 1, result
+    assert result["items"][0]["state"] == "failed"
+    assert unsaved() == 1
+    locked.chmod(0o644)
+    service.scan()
+    row = service.request("files/" + files[0]["id"])
+    service.request(
+        "files/" + row["id"] + "/edits",
+        "PATCH",
+        {
+            "revision": row["revision"],
+            "edit_revision": row["edit_revision"],
+            "patch": {},
+            "rebase": True,
+        },
+    )
+    plan = service.request("changes/preview", "POST", {"files": [row["id"]]})["plan"]
+    service.job("changes/commit", {"plan": plan, "key": "unlocked-commit"})
+    assert unsaved() == 0
+
+
+def test_read_only_folder_is_named_in_the_save_error(service):
+    service.stop()
+    service.start(
+        bootstrap="""
+import errno
+from picarr.__main__ import main
+from picarr.media import Media
+
+def read_only(*args, **kwargs):
+    raise OSError(errno.EROFS, "Read-only file system")
+
+Media.prepare = read_only
+main()
+"""
+    )
+    service.scan()
+    row = service.request("files/" + service.files()[0]["id"])
+    service.edit(row, {"title": ["Nowhere"]})
+    plan = service.request("changes/preview", "POST", {"files": [row["id"]]})["plan"]
+    result = service.job("changes/commit", {"plan": plan, "key": "read-only-commit"})
+    assert "read-only" in result["items"][0]["error"], result

@@ -12,6 +12,7 @@ from mutagen.flac import FLAC
 from mutagen.id3 import ID3
 from picard.cli.headless import HeadlessTagger
 from picard.coverart.image import TagCoverArtImage
+from picard.formats.vorbis import VCommentFile
 from PyQt6.QtCore import QBuffer, QByteArray, QIODevice, QSize, Qt
 from PyQt6.QtGui import QImageReader
 
@@ -33,6 +34,36 @@ def image_identity(metadata):
         )
         for image in metadata.images
     )
+
+
+def keep_vorbis_fields(handler, working, metadata, patch):
+    """Handle comments that Picard cannot write back the way it read them."""
+    if not isinstance(handler, VCommentFile):
+        return
+    try:
+        for value in metadata.getall("~rating"):
+            float(value)
+    except ValueError:
+        # Text such as RATING=Clean. Unset, it stays untouched in the file.
+        metadata.unset("~rating")
+    # Picard reads UNSYNCEDLYRICS as LYRICS but writes only LYRICS, so writing
+    # both back would duplicate the text.
+    if any(name.partition(":")[0] == "lyrics" for name in patch):
+        audio = handler._File(working)
+        stale = [
+            name
+            # Iterating the comments themselves yields pairs, not names.
+            for name in (audio.tags or {}).keys()  # noqa: SIM118
+            if name.partition(":")[0] == "unsyncedlyrics"
+        ]
+        if stale:
+            for name in stale:
+                del audio.tags[name]
+            audio.save()
+    else:
+        for name, _ in list(metadata.rawitems()):
+            if name.partition(":")[0] == "lyrics":
+                metadata.unset(name)
 
 
 def rename_exclusive(source_dir, source, target_dir, target):
@@ -289,6 +320,7 @@ class Media:
                 )
             expected_images = image_identity(metadata)
             working = f"/proc/self/fd/{target}"
+            keep_vorbis_fields(handler, working, metadata, patch)
             handler._save(working, metadata)
             if artwork == "remove":
                 suffix = Path(name).suffix.lower()

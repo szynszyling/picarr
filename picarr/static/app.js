@@ -753,7 +753,8 @@
 
     function renderAlbumWorkspace() {
       const lists = {
-        differing: workspaceAlbums.filter(album => album.tag_diff && !album.local_only),
+        differing: workspaceAlbums.filter(album => !album.local_only
+          && (album.tag_diff || (album.drafts && album.state !== 'attention'))),
         attention: workspaceAlbums.filter(album => album.state === 'attention' && !album.local_only),
         local: workspaceAlbums.filter(album => album.local_only),
       };
@@ -797,6 +798,7 @@
                   <button ${listen("click", async () => toggleWorkspaceAlbum(album.id))} aria-expanded="${expandedWorkspaceAlbums.has(album.id)}" class="flex-1 min-w-0 text-left">
                     <div class="text-sm font-bold truncate">${musicBrainzDifferenceStar(album)}${esc(album.title)}</div>
                     <div class="text-[11px] text-slate-500 truncate">${esc(album.artist)} · ${album.count} tracks · ${albumStatus(album)}</div>
+                    ${album.unsaved ? `<div class="text-[11px] font-semibold text-rose-500">${album.unsaved} not saved · see Activity</div>` : ''}
                   </button>
                   <input type="checkbox" aria-label="Select album ${esc(album.title)}" ${album.selected?'checked':''} ${listen("change", async function() { await selectWorkspaceAlbums([album.id],this.checked); })}>
                 </div>
@@ -2241,8 +2243,10 @@
               <div class="text-slate-500 mt-0.5">${esc(j.progress)} · ${esc(j.time)}</div>
             </div>
             <div class="space-y-1.5 font-mono text-[11px]">
-              ${j.writtenFiles.map(f=>`<button ${listen("click", async function(event) { await rollbackFile(j.id,f.file) })} class="p-2 rounded-xl bg-slate-100 dark:bg-slate-900">Review rollback · ${esc(f.path)}</button>`).join('')}
+              ${j.files.length ? `<div class="font-bold text-rose-500">Problems</div>` : ''}
               ${j.files.map(f => `<div class="p-2 rounded-xl bg-slate-100 dark:bg-slate-900 break-all">${esc(f)}</div>`).join('')}
+              ${j.writtenFiles.length ? `<div class="font-bold pt-2">Saved</div>` : ''}
+              ${j.writtenFiles.map(f=>`<button ${listen("click", async function(event) { await rollbackFile(j.id,f.file) })} class="p-2 rounded-xl bg-slate-100 dark:bg-slate-900">Review rollback · ${esc(f.path)}</button>`).join('')}
             </div>
             ${j.state==='interrupted' ? `
               <button ${listen("click", async function(event) { await reconcile() })} class="w-full py-2.5 rounded-xl bg-amber-600 text-white font-semibold">Reconcile interrupted writes</button>
@@ -2322,6 +2326,7 @@
         canRollback: job.kind === 'commit' && ['done','partial'].includes(job.state),
         written: progress.written || 0, failed: progress.failed || 0,
         files: [...(progress.root_errors || []).map(e => e.root+' · '+e.message), ...(job.items || [])
+          .filter(f => f.state !== 'written')
           .map(f => [f.path,f.state,f.error].filter(Boolean).join(' · '))]
       };
     }
@@ -2710,7 +2715,9 @@
     }
     async function commitChanges() {
       const key = Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,'0')).join('');
-      await api('changes/commit','POST',{plan:reviewPlan.plan,key});
+      const rollback = state.reviewMode === 'rollback';
+      const {job} = await api('changes/commit','POST',{plan:reviewPlan.plan,key});
+      announceCommit(job, rollback).catch(error => showToast(error.message));
       if (inOpenAlbum()) {
         await closeModal();
         showToast('Commit queued.', 'Activity', () => navigate('activity'));
@@ -2718,6 +2725,25 @@
         await closeModal();
         showToast('Commit queued.', 'Activity', () => navigate('activity'));
       } else await navigate('activity');
+    }
+
+    async function announceCommit(id, rollback) {
+      const job = await jobResult(id, ['partial','failed','cancelled','interrupted']);
+      const {written = 0, failed = 0} = job.progress;
+      const files = count => count + ' file' + (count === 1 ? '' : 's');
+      const message = [
+        (rollback ? 'Rolled back ' : 'Saved ') + files(written),
+        failed ? files(failed) + ' not ' + (rollback ? 'rolled back' : 'saved') : '',
+        ['done','partial'].includes(job.state) ? '' : 'operation ' + job.state,
+      ].filter(Boolean).join(' · ');
+      showToast(message, 'Details', () => openJob(id).catch(error => showToast(error.message)));
+      if (!state.modal) {
+        for (const album of expandedWorkspaceAlbums) {
+          const result = await api('library/files?' + query({album,all:'1'}));
+          workspaceAlbumFiles.set(album, result.items.map(track));
+        }
+        await refresh();
+      }
     }
 
     function inOpenAlbum() {
