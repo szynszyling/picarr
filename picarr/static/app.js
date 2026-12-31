@@ -1045,6 +1045,37 @@
         }).join('')}</tbody></table>`;
     }
 
+    // --- ALL EDITIONS OF A RELEASE GROUP ---
+    let editions = null;
+
+    async function loadEditions(group) {
+      editions = {group, list:null};
+      render();
+      try {
+        const {job} = await api('matches','POST',{action:'versions',mbid:group});
+        const {progress} = await jobResult(job);
+        if (editions?.group === group) Object.assign(editions, {list:progress.versions, total:progress.total});
+      } catch (error) {
+        editions = null;
+        throw error;
+      } finally {
+        render();
+      }
+    }
+
+    function renderEditions(id, release) {
+      if (!release?.group) return '';
+      if (editions?.group !== release.group) return albumButton('Show all editions', () => loadEditions(release.group));
+      if (!editions.list) return '<p role="status">Loading editions…</p>';
+      return `<p class="pt-2">${plural(editions.total,'edition')}${editions.total>editions.list.length?` · first ${editions.list.length} shown`:''}</p>
+        <div class="pref-group">${editions.list.map(edition=>`<div class="pref-item">
+          <button type="button" class="pref-row w-full text-left" ${listen("click", async () => lookupAlbums([id], edition.id))} ${edition.id===release.id?'disabled':''}>
+            <span class="pref-label">${esc([edition.date, edition.country, edition.format].filter(Boolean).join(' · ') || edition.title)}
+              <small>${esc([edition.count && plural(edition.count,'track'), edition.label, edition.catalogue, edition.description].filter(Boolean).join(' · '))}</small></span>
+            <span class="shrink-0">${edition.id===release.id?'Current':'Use'}</span>
+          </button></div>`).join('')}</div>`;
+    }
+
     function renderAlbumProposal() {
       const {id,state:status,data,matrix} = reviewedAlbum;
       const editable = ['ready','attention'].includes(status) && data.changes?.length;
@@ -1098,6 +1129,7 @@
                 ${albumButton('Use edition',()=>lookupAlbums([id],edition.id))}
               </div>
             </div>`).join('')}
+            ${renderEditions(id, release)}
             ${release?.group ? `<a href="https://musicbrainz.org/release-group/${encodeURIComponent(release.group)}" target="_blank" rel="noopener noreferrer">Browse release group on MusicBrainz</a>` : ''}
             <form ${listen("submit", async function(event) { event.preventDefault(); await lookupAlbums([id], new FormData(this).get('release').trim()); })} class="flex gap-2 py-2">
               <input name="release" placeholder="Release MBID" required class="flex-1 px-2 py-1 bg-slate-700">

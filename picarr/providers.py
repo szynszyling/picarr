@@ -54,11 +54,19 @@ def enqueue_request(db, data):
     require(
         isinstance(action, str)
         and action
-        in {"search", "lookup", "release", "recording", "cluster", "fingerprint"},
+        in {
+            "search",
+            "lookup",
+            "release",
+            "recording",
+            "versions",
+            "cluster",
+            "fingerprint",
+        },
         "Unknown metadata action.",
     )
     payload = {"action": action}
-    if action in {"release", "recording"}:
+    if action in {"release", "recording", "versions"}:
         mbid = data.get("mbid")
         require(
             isinstance(mbid, str) and MBID.fullmatch(mbid),
@@ -648,6 +656,23 @@ class Providers:
                 "release": payload["mbid"] if action == "release" else None,
                 "files": local,
                 "title": response.get("title", ""),
+            }
+        elif action == "versions":
+            response = self.musicbrainz(
+                job,
+                "/release",
+                {
+                    "release-group": payload["mbid"],
+                    "inc": "artist-credits+labels+media",
+                    "limit": "100",
+                },
+            )
+            result = {
+                "versions": sorted(
+                    (summary(item, "release") for item in response.get("releases", [])),
+                    key=lambda item: (item["date"] or "9999", item["country"] or ""),
+                ),
+                "total": response.get("release-count", 0),
             }
         elif action == "lookup":
             result = self.contextual_lookup(
@@ -1510,7 +1535,14 @@ def summary(item, entity):
         "artist": artist,
         "date": item.get("date"),
         "country": item.get("country"),
-        "count": item.get("track-count"),
+        "count": item.get("track-count")
+        or sum(medium.get("track-count", 0) for medium in item.get("media") or [])
+        or None,
+        "format": " + ".join(
+            medium["format"]
+            for medium in item.get("media") or []
+            if medium.get("format")
+        ),
         "score": item.get("score"),
         "label": ", ".join(
             (entry.get("label") or {}).get("name") or ""

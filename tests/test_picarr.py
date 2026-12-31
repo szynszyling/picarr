@@ -2891,3 +2891,33 @@ main()
     assert fields["mediums.0.track.0.name"] == "One"
     assert fields["events.0.date.month"] == "02"
     assert int(fields["mediums.0.track.0.length"]) > 0
+
+
+def test_all_editions_of_a_release_group(service):
+    service.stop()
+    service.start(
+        bootstrap="""
+from picarr.providers import Providers
+from picarr.__main__ import main
+def provider(self, job, route, query):
+    assert route == "/release" and query["release-group"].endswith("9"), query
+    return {"release-count": 2, "releases": [
+        {"id": "90000000-0000-0000-0000-000000000002", "title": "Later",
+         "date": "2010", "media": [{"format": "CD", "track-count": 9},
+                                   {"format": "DVD", "track-count": 3}]},
+        {"id": "90000000-0000-0000-0000-000000000001", "title": "First",
+         "date": "2001-05-01", "country": "JP"},
+    ]}
+Providers.musicbrainz = provider
+main()
+"""
+    )
+    done = service.job(
+        "matches",
+        {"action": "versions", "mbid": "90000000-0000-0000-0000-000000000009"},
+    )
+    assert done["state"] == "done", done
+    assert done["progress"]["total"] == 2
+    first, later = done["progress"]["versions"]
+    assert (first["title"], first["country"]) == ("First", "JP")
+    assert (later["format"], later["count"]) == ("CD + DVD", 12)

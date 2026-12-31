@@ -43,7 +43,7 @@ have yet. **Not applicable** belongs to a desktop program.
 | Cluster | Done | |
 | Lookup and scan (AcoustID) | Done | |
 | Search for albums and tracks | Done | |
-| Other release versions | Partial | Candidates found by the lookup |
+| Other release versions | Done | Every edition of the release group, from the match review |
 | Edit tags, review differences | Done | |
 | Save | Done | Verified writes with rollback |
 | Refresh release | Done | |
