@@ -2071,6 +2071,7 @@
               <div class="text-[11px] font-mono text-slate-500 break-all">${esc(t.path)}</div>
               <div class="shrink-0">${statusBadge(t.status, t.hasConflict)}</div>
             </div>
+            <button ${listen("click", () => playTrack(state.editingTrackId, t.title))} class="pref-play">▶ Play</button>
 
             ${t.status==='readonly' ? `<div class="p-3 rounded-2xl bg-slate-100 dark:bg-slate-800 text-xs flex gap-2 items-start">${icons.lock}<div><strong>Read-only format:</strong> WAV metadata writes are limited. Convert to FLAC for full tagging.</div></div>` : ''}
 
@@ -2088,8 +2089,9 @@
               </div>
             ` : ''}
 
-            <div class="grid grid-cols-3 gap-1 text-xs">${['changes','tags','artwork'].map(tab=>`<button ${listen("click", function(event) { state.editorTab=tab; render() })} class="py-3 rounded-lg capitalize ${state.editorTab===tab?'bg-indigo-600 text-white':'bg-slate-800'}">${tab==='tags'?'All tags':tab}</button>`).join('')}</div>
+            <div class="grid grid-cols-4 gap-1 text-xs">${['changes','tags','artwork','info'].map(tab=>`<button ${listen("click", async function(event) { state.editorTab=tab; render(); if (tab==='info') await loadFileInfo(); })} class="py-3 rounded-lg capitalize ${state.editorTab===tab?'bg-indigo-600 text-white':'bg-slate-800'}">${tab==='tags'?'All tags':tab}</button>`).join('')}</div>
             ${state.editorTab==='changes'?renderEditorDiff(t):''}
+            ${state.editorTab==='info'?renderFileInfo():''}
             <!-- Artwork Controls -->
             <div ${state.editorTab!=='artwork'?'hidden':''} class="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 space-y-3">
               <div class="flex items-center justify-between">
@@ -2606,7 +2608,67 @@
     async function unclusterSelected() { await workspaceAction('uncluster',[...state.wsSelected]); await refresh(); }
     async function removeSelectedFromWs() { await workspaceAction('remove',[...state.wsSelected]); await refresh(); }
 
+    // --- Playback ---
+    const player = document.getElementById('player');
+    const playerAudio = document.getElementById('player-audio');
+
+    function stopPlayback() {
+      playerAudio.removeAttribute('src');
+      playerAudio.load();
+      player.hidden = true;
+    }
+    document.getElementById('player-close').addEventListener('click', stopPlayback);
+    playerAudio.addEventListener('error', () => {
+      if (player.hidden) return;
+      stopPlayback();
+      showToast('This browser cannot play the file.');
+    });
+
+    function playTrack(id, title) {
+      document.getElementById('player-title').textContent = title;
+      player.hidden = false;
+      playerAudio.src = '/api/v1/files/' + encodeURIComponent(id) + '/audio';
+      playerAudio.play().catch(() => {});  // the controls remain if autoplay is refused
+    }
+
+    // --- File information ---
+    let editorInfo = null;
+
+    async function loadFileInfo() {
+      const id = state.editingTrackId;
+      const info = await api('files/'+id+'/info');
+      if (state.editingTrackId !== id) return;
+      editorInfo = {id, ...info};
+      render();
+    }
+
+    function renderFileInfo() {
+      if (editorInfo?.id !== state.editingTrackId) return '<p class="text-xs text-slate-500">Reading file…</p>';
+      const i = editorInfo;
+      const length = i.length ? `${Math.floor(i.length/60)}:${String(Math.floor(i.length%60)).padStart(2,'0')}` : null;
+      const rows = [['File', i.name], ['Format', i.format], ['Length', length],
+        ['Bitrate', i.bitrate && Math.round(i.bitrate/1000)+' kbps'],
+        ['Sample rate', i.sample_rate && (i.sample_rate/1000)+' kHz'],
+        ['Bit depth', i.bits_per_sample && i.bits_per_sample+' bit'],
+        ['Channels', i.channels && ({1:'Mono',2:'Stereo'}[i.channels] || i.channels)],
+        ['Size', (i.size/1048576).toFixed(1)+' MB'],
+        ['Modified', new Date(i.modified*1000).toLocaleString()]];
+      const tags = {...editorFile.tags, ...editorFile.patch};
+      const links = [['Recording','recording','musicbrainz_recordingid'], ['Release','release','musicbrainz_albumid'],
+        ['Release group','release-group','musicbrainz_releasegroupid'], ['Track','track','musicbrainz_trackid'],
+        ['Artist','artist','musicbrainz_artistid']]
+        .flatMap(([label,entity,key]) => (tags[key]||[]).filter(id=>/^[0-9a-f-]{36}$/.test(id))
+          .map(id=>[label,`https://musicbrainz.org/${entity}/${id}`]));
+      return `<div class="pref-group">${rows.filter(([,value])=>value).map(([label,value])=>`<div class="pref-item pref-row">
+          <span class="text-slate-500">${label}</span><span class="pref-label text-right">${esc(value)}</span></div>`).join('')}</div>
+        <h3 class="pref-heading">MusicBrainz</h3>
+        ${links.length ? `<div class="pref-group">${links.map(([label,url])=>`<div class="pref-item">
+          <a class="pref-row" href="${url}" target="_blank" rel="noopener noreferrer"><span>${label}</span><span aria-hidden="true">↗</span></a></div>`).join('')}</div>`
+          : '<p class="text-xs text-slate-500">No MusicBrainz IDs in this file yet.</p>'}`;
+    }
+
     async function openTrackEditor(id) {
+      editorInfo = null;
       editorFile = await api('files/'+id);
       editorTrack = track(editorFile);
       const tags = {...editorFile.tags,...editorFile.patch};

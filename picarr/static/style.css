@@ -318,3 +318,52 @@
   font-size: .75rem;
   color: rgb(27 145 213);
 }
+
+.grid-cols-4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.pref-play {
+  min-height: 44px;
+  width: 100%;
+  border: 1px solid rgb(128 128 128 / 35%);
+  border-radius: .6rem;
+  font-size: .875rem;
+  font-weight: 600;
+}
+
+.player {
+  padding: .4rem .6rem calc(.4rem + env(safe-area-inset-bottom));
+  border-top: 1px solid rgb(128 128 128 / 35%);
+}
+
+.player-top {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+}
+
+.player-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: .8rem;
+  font-weight: 600;
+}
+
+#player-close {
+  min-width: 40px;
+  min-height: 34px;
+  font-size: 1.25rem;
+}
+
+#player-audio {
+  width: 100%;
+  height: 40px;
+}
+
+.dark #player-audio {
+  color-scheme: dark;
+}

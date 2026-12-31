@@ -31,7 +31,7 @@ have yet. **Not applicable** belongs to a desktop program.
 | Advanced: ignored files | Done | |
 | Option profiles | To do | |
 | Network | Partial | Server, port and timeout. Proxy is to do |
-| Audio player | To do | In-browser playback |
+| Audio player | Partial | Plays one track in the browser; no queue or scrobbling |
 | Plugins | To do | Running third-party code on the server needs a safety design first |
 | Interface, colours, toolbar, sessions, maintenance, updates | Not applicable | Picarr has its own theme, density and database backup |
 
@@ -49,8 +49,8 @@ have yet. **Not applicable** belongs to a desktop program.
 | Refresh release | Done | |
 | Remove from workspace | Done | |
 | Delete files (trash) | To do | |
-| Open in browser | To do | Links to MusicBrainz |
-| File information | To do | |
+| Open in browser | Done | MusicBrainz links on each track's Info tab |
+| File information | Done | |
 | Tags from file names | To do | |
 | Look up by disc ID from logs or tags | To do | |
 | Look up by ISRC | To do | |
@@ -59,5 +59,5 @@ have yet. **Not applicable** belongs to a desktop program.
 | Submit AcoustIDs and ISRCs | Needs account | |
 | Submit cluster or file as release or recording | To do | Opens a pre-filled MusicBrainz form |
 | Collections | Needs account | |
-| Play | To do | |
+| Play | Done | Formats the browser can decode |
 | Log and history | Partial | Activity lists jobs and failures |

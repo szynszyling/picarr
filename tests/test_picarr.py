@@ -2731,3 +2731,38 @@ def test_embedding_options_keep_saves_verified(service, embed):
     pictures = [picture.data for picture in FLAC(path).pictures]
     # Embedding only the front drops the back cover; not embedding changes none.
     assert pictures == (original[:1] if embed else original)
+
+
+def test_playback_ranges_and_file_information(service):
+    service.scan()
+    listed = next(item for item in service.files() if item["path"].endswith(".flac"))
+    content = (service.root / listed["path"]).read_bytes()
+    info = service.request(f"files/{listed['id']}/info")
+    assert info["format"] == "FLAC" and info["playable"]
+    assert info["size"] == len(content) and info["sample_rate"] == 44100
+    url = f"http://127.0.0.1:{service.port}/api/v1/files/{listed['id']}/audio"
+
+    def fetch(range_header=None):
+        headers = {"Range": range_header} if range_header else {}
+        try:
+            with urlopen(Request(url, headers=headers), timeout=3) as response:
+                return response.status, response.headers, response.read()
+        except HTTPError as exc:
+            return exc.code, exc.headers, exc.read()
+
+    status, headers, body = fetch()
+    assert (status, body) == (200, content)
+    assert headers["Content-Type"] == "audio/flac"
+    for wanted, expected in (
+        ("bytes=10-19", content[10:20]),
+        ("bytes=100-", content[100:]),
+        ("bytes=-7", content[-7:]),
+    ):
+        status, headers, body = fetch(wanted)
+        assert (status, body) == (206, expected), wanted
+    assert fetch(f"bytes={len(content)}-")[0] == 416
+    # A file swapped for a link must not lead outside the library.
+    path = service.root / listed["path"]
+    path.unlink()
+    path.symlink_to("/etc/hostname")
+    assert fetch()[0] == 404

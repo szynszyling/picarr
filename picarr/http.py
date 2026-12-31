@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 import base64
+import contextlib
 import hmac
 import ipaddress
 import json
 import logging
+import os
 import re
 import shutil
 import socket
@@ -14,6 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
+import mutagen
 from picard.const import (
     RELEASE_FORMATS,
     RELEASE_PRIMARY_GROUPS,
@@ -32,6 +35,7 @@ from .albums import (
     proposal_conflict,
 )
 from .backup import backup
+from .media import directory, opened
 from .settings import preferences as configured_preferences
 from .store import Problem, Store, dump, normalize, tags_writable, uid
 
@@ -39,6 +43,19 @@ LOGGER = logging.getLogger(__name__)
 
 STATIC = Path(__file__).with_name("static")
 ID = re.compile(r"[0-9a-f]{32}")
+# What browsers can be asked to play
+AUDIO_TYPES = {
+    ".mp3": "audio/mpeg",
+    ".flac": "audio/flac",
+    ".ogg": "audio/ogg",
+    ".oga": "audio/ogg",
+    ".opus": "audio/ogg",
+    ".m4a": "audio/mp4",
+    ".m4b": "audio/mp4",
+    ".mp4": "audio/mp4",
+    ".aac": "audio/aac",
+    ".wav": "audio/wav",
+}
 TAG = re.compile(r"[^\x00-\x1f\x7f=~]{1,100}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 MBID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
@@ -246,6 +263,85 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header(key, item)
         self.end_headers()
 
+    @contextlib.contextmanager
+    def library_file(self, file_id):
+        """Open an indexed file for reading, staying inside its music root."""
+        with self.server.store.connect() as db:
+            row = self.server.store.file(db, file_id)
+        parts = Path(row["path"]).parts
+        try:
+            root = self.server.roots[row["root"]][1]
+            with (
+                directory(root, parts[:-1], row["root_identity"]) as parent,
+                opened(parent, parts[-1]) as (fd, info),
+            ):
+                yield row, fd, info
+        except (KeyError, OSError, ValueError):
+            raise Problem(
+                404, "unavailable", "The file is not available right now."
+            ) from None
+
+    def file_info(self, file_id):
+        with self.library_file(file_id) as (row, fd, info):
+            details = {
+                "name": Path(row["path"]).name,
+                "size": info.st_size,
+                "modified": info.st_mtime,
+                "playable": Path(row["path"]).suffix.lower() in AUDIO_TYPES,
+            }
+            with os.fdopen(os.dup(fd), "rb") as stream:
+                try:
+                    audio = mutagen.File(stream)
+                except mutagen.MutagenError:
+                    audio = None
+        if audio is not None:
+            details["format"] = type(audio).__name__
+            for key, attribute in (
+                ("length", "length"),
+                ("bitrate", "bitrate"),
+                ("sample_rate", "sample_rate"),
+                ("channels", "channels"),
+                ("bits_per_sample", "bits_per_sample"),
+            ):
+                if value := getattr(audio.info, attribute, None):
+                    details[key] = value
+        return details
+
+    def stream_audio(self, file_id):
+        """Send a file for playback, honouring a single byte range for seeking."""
+        with self.library_file(file_id) as (row, fd, info):
+            mime = AUDIO_TYPES.get(Path(row["path"]).suffix.lower())
+            if not mime:
+                raise Problem(415, "unplayable", "Browsers cannot play this format.")
+            size, start, end, status = info.st_size, 0, info.st_size - 1, 200
+            wanted = re.fullmatch(
+                r"bytes=([0-9]{0,15})-([0-9]{0,15})", self.headers.get("Range", "")
+            )
+            if wanted and any(wanted.groups()):
+                first, last = wanted.groups()
+                if first:
+                    start = int(first)
+                    end = min(int(last), end) if last else end
+                else:
+                    start = max(0, size - int(last))
+                status = 206
+                if start > end:
+                    self.reply_headers(
+                        416, mime, 0, {"Content-Range": f"bytes */{size}"}
+                    )
+                    return
+            headers = {"Accept-Ranges": "bytes"}
+            if status == 206:
+                headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+            self.reply_headers(status, mime, end - start + 1, headers)
+            position = start
+            while position <= end:
+                chunk = os.pread(fd, min(262144, end - position + 1), position)
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                position += len(chunk)
+
     def download_backup(self):
         if not self.server.password:
             raise Problem(
@@ -386,6 +482,13 @@ class Handler(BaseHTTPRequestHandler):
                         self.reply(path.read_bytes(), mime="image/jpeg")
                         return
                 query = parse_qs(parts.query, max_num_fields=16)
+                if len(route) == 3 and route[0] == "files" and ID.fullmatch(route[1]):
+                    if route[2] == "audio":
+                        self.stream_audio(route[1])
+                        return
+                    if route[2] == "info":
+                        self.reply(self.file_info(route[1]))
+                        return
                 if (
                     len(route) == 3
                     and route[0] == "workspaces"
