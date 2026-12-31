@@ -1204,6 +1204,7 @@
       const lookupEnabled = current.albums.filter(id => !local.includes(id));
       const command = key => [albumCommands[key][0], albumCommands[key][1], () => chooseAlbumOperation(key)];
       const groups = [
+        ['Listen', [['Play','play-music', () => playAlbums(current.albums)]]],
         ['Matching', [
           ...(lookupEnabled.length ? [
             command('refresh'),
@@ -2868,11 +2869,46 @@
       showToast('This browser cannot play the file.');
     });
 
-    function playTrack(id, title) {
-      document.getElementById('player-title').textContent = title;
+    let playQueue = [], playIndex = 0;
+
+    function playAt(index) {
+      playIndex = index;
+      const {id, title} = playQueue[index];
+      const several = playQueue.length > 1;
+      document.getElementById('player-title').textContent = several ? `${index+1}/${playQueue.length} · ${title}` : title;
+      for (const [button, available] of [['player-previous', index>0], ['player-next', index<playQueue.length-1]]) {
+        const element = document.getElementById(button);
+        element.hidden = !several;
+        element.disabled = !available;
+      }
       player.hidden = false;
       playerAudio.src = '/api/v1/files/' + encodeURIComponent(id) + '/audio';
       playerAudio.play().catch(() => {});  // the controls remain if autoplay is refused
+    }
+
+    function playTracks(tracks) {
+      playQueue = tracks;
+      playAt(0);
+    }
+
+    function playTrack(id, title) {
+      playTracks([{id, title}]);
+    }
+
+    document.getElementById('player-previous').addEventListener('click', () => playAt(playIndex-1));
+    document.getElementById('player-next').addEventListener('click', () => playAt(playIndex+1));
+    playerAudio.addEventListener('ended', () => { if (playIndex < playQueue.length-1) playAt(playIndex+1); });
+
+    // Album order: disc, then track number, then file name
+    async function playAlbums(albums) {
+      const results = await Promise.all(albums.map(album => api('edits/inspect','POST',{album,matrix:true})));
+      const first = (file, key) => [].concat({...file.original, ...file.draft}[key] || [])[0] || '';
+      const position = (file, key) => parseInt(first(file,key), 10) || 0;
+      const tracks = results.flatMap(result => result.files.slice().sort((a,b) =>
+        position(a,'discnumber')-position(b,'discnumber') || position(a,'tracknumber')-position(b,'tracknumber') || a.path.localeCompare(b.path))
+        .map(file => ({id:file.id, title:first(file,'title') || file.path.split('/').pop()})));
+      await closeModal();
+      playTracks(tracks);
     }
 
     // --- File information ---

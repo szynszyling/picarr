@@ -325,7 +325,7 @@
   font-weight: 600;
 }
 
-#player-close {
+#player-previous:not([hidden]), #player-next:not([hidden]), #player-close {
   min-width: 40px;
   min-height: 34px;
   font-size: 1.25rem;
@@ -388,4 +388,9 @@
   min-width: 44px;
   min-height: 36px;
   padding: 0;
+}
+
+#player-previous:not([hidden]), #player-next:not([hidden]) {
+  display: grid;
+  place-items: center;
 }

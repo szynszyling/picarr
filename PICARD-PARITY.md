@@ -31,7 +31,7 @@ have yet. **Not applicable** belongs to a desktop program.
 | Advanced: ignored files | Done | |
 | Option profiles | Partial | Named copies of all settings to switch between; Picard's layered overrides are not copied |
 | Network | Partial | Server, port and timeout. Proxy is to do |
-| Audio player | Partial | Plays one track in the browser; no queue or scrobbling |
+| Audio player | Partial | Plays a track or a whole album in the browser; no scrobbling |
 | Plugins | To do | Running third-party code on the server needs a safety design first |
 | Interface, colours, toolbar, sessions, maintenance, updates | Not applicable | Picarr has its own theme, density and database backup |
 
