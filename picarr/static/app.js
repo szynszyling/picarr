@@ -1496,7 +1496,8 @@
       ['types', 'Preferred release types'],
       ['countries', 'Preferred release countries'],
       ['formats', 'Preferred medium formats'],
-      ['statuses', 'Preferred release statuses']
+      ['statuses', 'Preferred release statuses'],
+      ['discouraged', 'Discouraged release types']
     ];
     let releasePreferenceOptions;
 
@@ -1509,48 +1510,32 @@
     }
 
     function releasePreferenceGroup(key, title) {
-      const choices = Object.entries(releasePreferenceOptions[key]).sort((a,b) => a[1].localeCompare(b[1]));
-      const chosen = new Map((albumPreferences[key] || []).map(saved => {
-        return choices.find(([value, label]) => [value, label, label.replace(/^\[|\]$/g, '')]
-          .some(text => text.toLowerCase() === saved.toLowerCase())) || [saved, saved];
-      }));
-      const option = ([value, label]) => `<option value="${esc(value)}">${esc(label)}</option>`;
-      return `<fieldset class="release-preference-group">
-        <legend class="font-semibold">${esc(title)}</legend>
-        <div class="release-preference-lists">
-          <label>Available<select aria-label="Available" data-available size="5" class="bg-slate-800">${choices.filter(([value]) => !chosen.has(value)).map(option).join('')}</select></label>
-          <label>Preferred<select aria-label="Preferred" name="${key}" size="5" class="bg-slate-800">${Array.from(chosen, option).join('')}</select></label>
-        </div>
-        <div class="release-preference-buttons" ${listen('click', function(event) {
-          const action = event.target.dataset.preferenceAction;
-          if (!action) return;
-          const group = this.closest('fieldset');
-          const available = group.querySelector('[data-available]');
-          const preferred = group.querySelector('[name]');
-          const selected = preferred.selectedOptions[0];
-          if (action === 'add' && available.selectedOptions.length) {
-            if (preferred.length >= 10) return showToast('Choose up to 10 preferences per group.');
-            const adding = available.selectedOptions[0];
-            preferred.append(adding);
-            adding.selected = true;
-          }
-          if (action === 'remove' && selected) {
-            const next = Array.from(available.options).find(item => item.text.localeCompare(selected.text) > 0);
-            available.insertBefore(selected, next || null);
-          }
-          if (action === 'up' && selected?.previousElementSibling) {
-            preferred.insertBefore(selected, selected.previousElementSibling);
-            selected.selected = true;
-          }
-          if (action === 'down' && selected?.nextElementSibling) {
-            preferred.insertBefore(selected.nextElementSibling, selected);
-            selected.selected = true;
-          }
-        })}>
-          <button type="button" data-preference-action="add" class="bg-slate-800">Add →</button>
-          <button type="button" data-preference-action="remove" class="bg-slate-800">← Remove</button>
-          <button type="button" data-preference-action="up" class="bg-slate-800">↑ Up</button>
-          <button type="button" data-preference-action="down" class="bg-slate-800">↓ Down</button>
+      const options = releasePreferenceOptions[key==='discouraged' ? 'types' : key];
+      const choices = Object.entries(options).sort((a,b) => a[1].localeCompare(b[1]));
+      // Older saves may hold a display name instead of the value
+      const canonical = saved => (choices.find(([value, label]) => [value, label, label.replace(/^\[|\]$/g, '')]
+        .some(text => text.toLowerCase() === saved.toLowerCase())) || [saved])[0];
+      const chosen = (albumPreferences[key] || []).map(canonical);
+      const update = next => { albumPreferences[key] = next; render(); };
+      const ordered = key !== 'discouraged';
+      return `<fieldset>
+        <legend class="pref-heading">${esc(title)}</legend>
+        <div class="pref-group">
+          ${chosen.map((value,index) => `<div class="pref-item pref-row">
+            <span class="pref-label">${ordered?`${index+1}. `:''}${esc(options[value] || value)}</span>
+            <span class="flex gap-1 shrink-0">
+              ${ordered && index ? `<button type="button" class="pref-play pref-small" aria-label="Move ${esc(options[value] || value)} up" ${listen('click', () =>
+                update(chosen.map((entry,at) => at===index-1 ? chosen[index] : at===index ? chosen[index-1] : entry)))}>↑</button>` : ''}
+              <button type="button" class="pref-play pref-small" aria-label="Remove ${esc(options[value] || value)}" ${listen('click', () =>
+                update(chosen.filter((_,at) => at!==index)))}>✕</button>
+            </span>
+          </div>`).join('')}
+          ${chosen.length < 10 ? `<div class="pref-item pref-row">
+            <select class="pref-field" aria-label="Add to ${esc(title.toLowerCase())}" ${listen('change', function() { update([...chosen, this.value]); })}>
+              <option value="" selected disabled>Add…</option>
+              ${choices.filter(([value]) => !chosen.includes(value)).map(([value,label]) => `<option value="${esc(value)}">${esc(label)}</option>`).join('')}
+            </select>
+          </div>` : ''}
         </div>
       </fieldset>`;
     }
@@ -1559,16 +1544,16 @@
       return `<form class="space-y-3 text-xs" ${listen("submit",async function(event) {
         event.preventDefault();
         const preferences = Object.fromEntries(releasePreferenceGroups.map(([key]) =>
-          [key, Array.from(this.elements[key].options, option => option.value)]));
+          [key, albumPreferences[key] || []]));
         preferences.scripts = lines(this.elements.scripts.value);
         await api('album-preferences','POST',preferences);
         await closeModal();
         showToast('Release preferences saved.');
       })}>
-        <p>Add options to the Preferred lists. The first entry gets the most weight during album lookup.</p>
+        <p>Lookup favours releases that match these lists. The first entry counts most.</p>
         ${releasePreferenceGroups.map(([key, title]) => releasePreferenceGroup(key, title)).join('')}
         <label class="block">Automatic tagging scripts, one saved preset name per line
-          <textarea name="scripts" rows="3" class="w-full p-2 rounded-xl bg-slate-800">${esc((albumPreferences.scripts || []).join('\n'))}</textarea>
+          <textarea name="scripts" rows="3" class="w-full p-2 rounded-xl bg-slate-800" ${listen('input', function() { albumPreferences.scripts = lines(this.value); })}>${esc((albumPreferences.scripts || []).join('\n'))}</textarea>
         </label>
         ${albumScriptPresets.length ? `<p>Saved presets: ${esc(albumScriptPresets.map(item=>item.name).join(' · '))}</p>` : ''}
         <button type="submit" class="w-full p-2 rounded-xl bg-indigo-600">Save release preferences</button>
@@ -3351,7 +3336,7 @@
       const hadBar = [...document.querySelectorAll('#app .drag-sheet')].some(e => !e.closest('.z-40'));
       renderScreen();
       // Full-screen sheets hold long content: open them at full height
-      if (!same) state.sheetExpanded = Boolean(document.querySelector('#app .z-40 > .h-full'));
+      if (!same) state.sheetExpanded = state.modal === 'album-preferences' || Boolean(document.querySelector('#app .z-40 > .h-full'));
       lists().forEach((e, i) => e.scrollTop = tops[i] || 0);
       state.shownPlace = place();
       if (hadBar && samePlace) document.querySelectorAll('#app .animate-slide-up').forEach(e => {

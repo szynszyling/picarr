@@ -231,6 +231,10 @@ def compare_album(local, release, tracks, preferences):
             if normalize(option) in choices:
                 bonus += 0.015 * (10 - index) / 10
                 break
+    discouraged = {normalize(option) for option in preferences.get("discouraged", [])}
+    avoided = discouraged & {normalize(kind) for kind in release.get("types", [])}
+    if avoided:
+        bonus -= 0.015
     return {
         "score": round(min(1, compatibility + bonus), 3),
         "ranking_score": round(compatibility + bonus, 5),
@@ -252,5 +256,6 @@ def compare_album(local, release, tracks, preferences):
             else []
         )
         + (["Existing release ID agrees"] if release["id"] in releases else [])
-        + (["Configured edition preferences applied"] if bonus else []),
+        + (["Configured edition preferences applied"] if bonus else [])
+        + (["A release type you discourage"] if avoided else []),
     }

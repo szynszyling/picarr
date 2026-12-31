@@ -3016,3 +3016,29 @@ def test_multiple_choice_and_character_options(service):
     )
     assert preview["state"] == "done", preview
     assert "Who- me" in json.dumps(preview["progress"])
+
+
+def test_discouraged_release_types_rank_lower(service):
+    from picarr.album_match import compare_album
+
+    release = {"id": "r", "title": "Album", "artist": "Artist", "types": ["Live"]}
+    track = {"tags": {"title": ["Song"]}, "duration": 180_000}
+    local = [{"tags": {"title": ["Song"], "album": ["Album"]}, "duration": 180_000}]
+    plain = compare_album(local, release, [track], {})
+    avoided = compare_album(local, release, [track], {"discouraged": ["live"]})
+    assert avoided["ranking_score"] < plain["ranking_score"]
+    assert avoided["compatibility"] == plain["compatibility"]
+    assert "A release type you discourage" in avoided["reasons"]
+
+    service.request(
+        "album-preferences",
+        "POST",
+        {
+            "countries": [],
+            "formats": [],
+            "statuses": [],
+            "types": [],
+            "discouraged": ["Live"],
+        },
+    )
+    assert service.request("album-preferences")["discouraged"] == ["Live"]

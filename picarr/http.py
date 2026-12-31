@@ -1635,8 +1635,9 @@ class Handler(BaseHTTPRequestHandler):
                             db.execute("RELEASE album_stage")
                     return {"staged": staged, "failures": failures}, 200
                 if route == ["album-preferences"]:
-                    for key in ("countries", "formats", "statuses", "types"):
-                        if key == "types" and key not in data:
+                    keys = ("countries", "formats", "statuses", "types", "discouraged")
+                    for key in keys:
+                        if key in {"types", "discouraged"} and key not in data:
                             continue
                         values = data.get(key)
                         require(

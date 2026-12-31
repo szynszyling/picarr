@@ -16,7 +16,7 @@ have yet. **Not applicable** belongs to a desktop program.
 | Metadata: release and track relationships | Done | |
 | Genres | Partial | "Only my genres" needs an account |
 | Ratings | Needs account | |
-| Preferred releases | Partial | Countries, formats, types and statuses as ordered preferences; no per-type scores |
+| Preferred releases | Done | Ordered countries, formats, types and statuses, plus discouraged types |
 | Tags: saving, timestamps, clearing, preserved and removed tags | Done | |
 | Tags: ID3, AAC, AC3, WAVE | Done | |
 | Cover art: embedding and cover files | Done | |
