@@ -1,0 +1,62 @@
+# Picard parity
+
+What MusicBrainz Picard does, and where Picarr stands. Picarr is a phone-first
+web app working on a server library, so parity means the same results, not the
+same windows.
+
+**Done** works as in Picard. **Partial** works with the limit given. **To do** is
+planned. **Needs account** depends on a MusicBrainz login, which Picarr does not
+have yet. **Not applicable** belongs to a desktop program.
+
+## Options
+
+| Picard page | Status | Notes |
+| --- | --- | --- |
+| Metadata: translation, standardisation, punctuation, special names | Partial | Script exceptions for translation and the non-album track name are to do |
+| Metadata: release and track relationships | Done | |
+| Genres | Partial | "Only my genres" needs an account |
+| Ratings | Needs account | |
+| Preferred releases | Partial | Countries, formats, types and statuses as ordered preferences; no per-type scores |
+| Tags: saving, timestamps, clearing, preserved and removed tags | Partial | Date sanitisation per format is to do |
+| Tags: ID3, AAC, AC3, WAVE | Done | |
+| Cover art: providers, sizes, image types, external files, processing | Partial | Cover Art Archive front covers, size and tolerance only. To do |
+| File naming and moving | Partial | Naming scripts with preview and reviewed moves. Moving additional files and deleting empty folders are to do |
+| Filename compatibility | Partial | Custom Windows replacement table is to do |
+| Matching | Partial | Picarr scores whole albums with its own thresholds in place of Picard's |
+| Lookup | Partial | Automatic analysis and clustering of new files are to do |
+| Fingerprinting | Partial | Key comes from the environment. Saving fingerprints to tags is to do |
+| CD lookup | To do | A server has no drive to offer a phone; lookup from rip logs and disc ID tags is possible |
+| Scripting | Partial | Ordered tagging presets and naming scripts |
+| Advanced: ignored files | Done | |
+| Option profiles | To do | |
+| Network | Partial | Server, port and timeout. Proxy is to do |
+| Audio player | To do | In-browser playback |
+| Plugins | To do | Running third-party code on the server needs a safety design first |
+| Interface, colours, toolbar, sessions, maintenance, updates | Not applicable | Picarr has its own theme, density and database backup |
+
+## Actions
+
+| Picard action | Status | Notes |
+| --- | --- | --- |
+| Add files and folders | Done | Configured library roots are indexed |
+| Cluster | Done | |
+| Lookup and scan (AcoustID) | Done | |
+| Search for albums and tracks | Done | |
+| Other release versions | Partial | Candidates found by the lookup |
+| Edit tags, review differences | Done | |
+| Save | Done | Verified writes with rollback |
+| Refresh release | Done | |
+| Remove from workspace | Done | |
+| Delete files (trash) | To do | |
+| Open in browser | To do | Links to MusicBrainz |
+| File information | To do | |
+| Tags from file names | To do | |
+| Look up by disc ID from logs or tags | To do | |
+| Look up by ISRC | To do | |
+| Show cover art in full | To do | |
+| Generate fingerprints | Partial | Part of the AcoustID scan |
+| Submit AcoustIDs and ISRCs | Needs account | |
+| Submit cluster or file as release or recording | To do | Opens a pre-filled MusicBrainz form |
+| Collections | Needs account | |
+| Play | To do | |
+| Log and history | Partial | Activity lists jobs and failures |

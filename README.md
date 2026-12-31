@@ -143,7 +143,7 @@ For rollback, stop Picarr and use an empty replacement state directory owned by 
 | Embedded art | Front-cover upload, Cover Art Archive selection, and front-cover removal for MP3 and FLAC. Remote candidate workflows use mocked responses in tests |
 | Naming and moves | Same root and filesystem. Reviewed folder creation and case-only renames on case-sensitive storage verified |
 | Workspace import/export | Picarr JSON plus native Picard sessions for indexed files. Desktop-only settings, uncoupled album entries, and embedded provider caches stay outside the workspace projection |
-| Desktop parity, plugins and full Picard settings | Outside the tested feature set |
+| Picard options and features | Tracked item by item in [PICARD-PARITY.md](PICARD-PARITY.md) |
 
 A Qt-inspired aesthetic is a future design direction. The current mobile-first web interface is unchanged in that respect.
 
