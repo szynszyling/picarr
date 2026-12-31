@@ -1197,6 +1197,7 @@
           }],
           ['Release preferences','media-optical', openAlbumPreferences]
         ]]]),
+        ...(current.albums.length === 1 ? [['MusicBrainz', [['Add as a new release','lookup-musicbrainz', () => openReleaseSeed(current.albums[0])]]]] : []),
         ['History', [['Review rollback','view-refresh', () => reviewAlbumRollback(current.albums)]]]
       ];
       return groups.filter(([,items]) => items.length).map(([title,items]) => `<section class="album-action-group">
@@ -1207,6 +1208,28 @@
           </button>
         </li>`).join('')}</ul>
       </section>`).join('');
+    }
+
+    // --- ADD A MISSING RELEASE TO MUSICBRAINZ ---
+    let releaseSeed = null;
+
+    async function openReleaseSeed(album) {
+      releaseSeed = (await api('albums/'+encodeURIComponent(album)+'/seed')).fields;
+      state.modal = 'release-seed';
+      render();
+    }
+
+    function renderReleaseSeed() {
+      const tracks = Object.entries(releaseSeed).filter(([key])=>/^mediums\.\d+\.track\.\d+\.name$/.test(key));
+      return `<form id="release-seed" method="post" action="https://musicbrainz.org/release/add" target="_blank" rel="noopener" class="space-y-3 text-xs">
+        <p>MusicBrainz opens in a new tab with these details filled in from your tags. Search there first, check everything, and submit it yourself. An account is needed.</p>
+        ${Object.entries(releaseSeed).map(([key,value])=>`<input type="hidden" name="${esc(key)}" value="${esc(value)}">`).join('')}
+        <div class="pref-group">
+          <div class="pref-item pref-row"><span class="text-slate-500">Release</span><span class="pref-label text-right">${esc(releaseSeed.name || 'Untitled')}</span></div>
+          <div class="pref-item pref-row"><span class="text-slate-500">Artist</span><span class="pref-label text-right">${esc(releaseSeed['artist_credit.names.0.name'] || 'Unknown')}</span></div>
+          ${tracks.map(([,title],index)=>`<div class="pref-item pref-row"><span class="text-slate-500">${index+1}</span><span class="pref-label text-right">${esc(title || 'Untitled')}</span></div>`).join('')}
+        </div>
+      </form>`;
     }
 
     // --- TAGS FROM FILE NAMES ---
@@ -1555,7 +1578,7 @@
               `).join('')}
             </div>
             <form ${listen("submit", async function(event) { event.preventDefault(); await searchMusicBrainz() })} class="flex gap-2">
-              <input type="text" value="${esc(state.mbQuery)}" ${listen("input", function(event) { state.mbQuery=this.value })} placeholder="Query or direct MBID…" class="flex-1 px-3 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm" />
+              <input type="text" value="${esc(state.mbQuery)}" ${listen("input", function(event) { state.mbQuery=this.value })} placeholder="Title, MBID, ISRC or disc ID…" class="flex-1 px-3 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm" />
               <button type="submit" class="px-4 py-2.5 rounded-xl bg-indigo-600 text-white text-xs font-semibold shrink-0">Search</button>
             </form>
             <div class="flex items-center justify-between text-[11px]">
@@ -1990,6 +2013,8 @@
       if (state.modal === 'album-proposal') return sheetWrap('Album match review',renderAlbumProposal());
       if (state.modal === 'batch-album-review') return sheetWrap('Review albums',renderBatchAlbumReview());
       if (state.modal === 'album-operation') return renderAlbumActionsPopup();
+      if (state.modal === 'release-seed') return sheetWrap('Add to MusicBrainz', renderReleaseSeed(),
+        '<button type="submit" form="release-seed" class="w-full py-3 rounded-xl bg-indigo-600 text-white text-sm font-semibold">Open in MusicBrainz</button>');
       if (state.modal === 'from-filenames') {
         const ready = filenames.items?.some(item=>Object.keys(item.patch).length);
         return sheetWrap('Tags from file names', renderFilenames(),

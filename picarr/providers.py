@@ -33,6 +33,7 @@ from .albums import (
 )
 from .http import MBID, ids, musicbrainz_tag_patch, require, tags
 from .media import directory, opened, safe_relative, stamp
+from .musicbrainz_links import identifier_route
 from .release import (
     RECORDING_RELATIONSHIPS,
     build_recording,
@@ -654,16 +655,21 @@ class Providers:
             )
         else:
             entity = payload.get("entity", "release")
-            response = self.musicbrainz(
-                job,
-                f"/{entity}",
-                {
-                    "query": payload["query"]
-                    if get_config().setting["use_adv_search_syntax"]
-                    else escape_lucene_query(payload["query"]),
-                    "limit": str(get_config().setting["query_limit"]),
-                },
-            )
+            if direct := identifier_route(payload["query"]):
+                # An ISRC or disc ID names its matches; no text search needed.
+                route, entity = direct
+                response = self.musicbrainz(job, route, {"inc": "artist-credits"})
+            else:
+                response = self.musicbrainz(
+                    job,
+                    f"/{entity}",
+                    {
+                        "query": payload["query"]
+                        if get_config().setting["use_adv_search_syntax"]
+                        else escape_lucene_query(payload["query"]),
+                        "limit": str(get_config().setting["query_limit"]),
+                    },
+                )
             result = {
                 "candidates": [
                     summary(item, entity) for item in response.get(entity + "s", [])

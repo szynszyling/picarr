@@ -52,12 +52,13 @@ have yet. **Not applicable** belongs to a desktop program.
 | Open in browser | Done | MusicBrainz links on each track's Info tab |
 | File information | Done | |
 | Tags from file names | Done | Preview, then drafts |
-| Look up by disc ID from logs or tags | To do | |
-| Look up by ISRC | To do | |
+| Look up by disc ID | Partial | Paste a disc ID into Search; reading rip logs is to do |
+| Look up by ISRC | Done | Paste an ISRC into Search |
 | Show cover art in full | Done | Tap the cover on a track |
 | Generate fingerprints | Partial | Part of the AcoustID scan |
 | Submit AcoustIDs and ISRCs | Needs account | |
-| Submit cluster or file as release or recording | To do | Opens a pre-filled MusicBrainz form |
+| Submit cluster as release | Done | Opens a pre-filled MusicBrainz form to check and submit |
+| Submit file as recording | To do | |
 | Collections | Needs account | |
 | Play | Done | Formats the browser can decode |
 | Log and history | Partial | Activity lists jobs and failures |

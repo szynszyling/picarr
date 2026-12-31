@@ -37,6 +37,7 @@ from .albums import (
 )
 from .backup import backup
 from .media import directory, opened
+from .musicbrainz_links import release_seed
 from .settings import preferences as configured_preferences
 from .store import Problem, Store, dump, normalize, tags_writable, uid
 
@@ -286,7 +287,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Referrer-Policy", "same-origin")
         self.send_header(
             "Content-Security-Policy",
-            "default-src 'self'; img-src 'self' data:; style-src-attr 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+            "default-src 'self'; img-src 'self' data:; style-src-attr 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self' https://musicbrainz.org",
         )
         for key, item in (headers or {}).items():
             self.send_header(key, item)
@@ -694,6 +695,16 @@ class Handler(BaseHTTPRequestHandler):
                 }
             if route == ["settings", "picard"]:
                 return {"pages": picard_options.catalogue(db)}
+            if len(route) == 3 and route[0] == "albums" and route[2] == "seed":
+                require(
+                    DIGEST.fullmatch(route[1]) or ID.fullmatch(route[1]),
+                    "Unknown album.",
+                )
+                rows = album_members(db, route[1])
+                for row in rows:
+                    for key in ("tags", "patch"):
+                        row[key] = json.loads(row[key] or "{}")
+                return {"fields": release_seed(rows)}
             if len(route) == 2 and route[0] == "cached-release-tracks":
                 from .providers import release_cache_range, release_tracks
 

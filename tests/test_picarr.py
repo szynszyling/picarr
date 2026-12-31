@@ -2847,3 +2847,47 @@ main()
     assert [item["label"] for item in done["progress"]["covers"]] == [
         "Front (release group)"
     ]
+
+
+def test_identifier_search_and_release_seed(service):
+    service.stop()
+    service.start(
+        bootstrap="""
+from picarr.providers import Providers
+from picarr.__main__ import main
+def provider(self, job, route, query):
+    if route == "/isrc/JPAB02000001":
+        return {"recordings": [{"id": "90000000-0000-0000-0000-000000000001",
+                                "title": "Found by ISRC"}]}
+    if route.startswith("/discid/"):
+        return {"releases": [{"id": "90000000-0000-0000-0000-000000000002",
+                              "title": "Found by disc"}]}
+    return {"releases": []}
+Providers.musicbrainz = provider
+main()
+"""
+    )
+    audio = FLAC(service.root / "日本語-test.flac")
+    audio["album"], audio["title"], audio["date"] = "Seed Album", "One", "2001-02-03"
+    audio.save()
+    service.scan()
+    for query, entity, title in (
+        ("jp-ab0-20-00001", "recording", "Found by ISRC"),
+        ("lwHl8fGzJyLXQR33ug60E8jhf4k-", "release", "Found by disc"),
+    ):
+        done = service.job(
+            "matches", {"action": "search", "entity": "release", "query": query}
+        )
+        assert [
+            (item["entity"], item["title"]) for item in done["progress"]["candidates"]
+        ] == [(entity, title)]
+    album = next(
+        item
+        for item in service.request("library/albums?all=1")["items"]
+        if item["title"] == "Seed Album"
+    )
+    fields = service.request(f"albums/{album['id']}/seed")["fields"]
+    assert fields["name"] == album["title"]
+    assert fields["mediums.0.track.0.name"] == "One"
+    assert fields["events.0.date.month"] == "02"
+    assert int(fields["mediums.0.track.0.length"]) > 0
