@@ -13,6 +13,7 @@ from mutagen.id3 import ID3
 from picard.cli.headless import HeadlessTagger
 from picard.coverart.image import TagCoverArtImage
 from picard.formats.vorbis import VCommentFile
+from picard.metadata import Metadata
 from PyQt6.QtCore import QBuffer, QByteArray, QIODevice, QSize, Qt
 from PyQt6.QtGui import QImageReader
 
@@ -33,6 +34,22 @@ def image_identity(metadata):
             ]
         )
         for image in metadata.images
+    )
+
+
+def preserved(handler, expected, found):
+    """Whether the saved tags are the reviewed ones, as this format stores them.
+
+    ID3v2.3, for one, keeps only the year of an original date and joins several
+    values into one. Picard describes those conversions itself.
+    """
+    if expected.keys() != found.keys():
+        return False
+    wanted = Metadata(expected)
+    return all(
+        found[key] == values
+        or found[key] == list(handler.format_specific_metadata(wanted, key))
+        for key, values in expected.items()
     )
 
 
@@ -341,12 +358,16 @@ class Media:
                     raise ValueError(
                         "Explicit front-cover removal is supported for MP3 and FLAC."
                     )
+            if config.get_config().setting["preserve_timestamps"]:
+                os.utime(target, ns=(info.st_atime_ns, info.st_mtime_ns))
             _, verified = self.load(target, name)
             tags, _ = self.snapshot(verified)
-            expected = before | patch
-            if tags != {
-                key: value for key, value in expected.items() if value is not None
-            }:
+            expected = {
+                key: value
+                for key, value in (before | patch).items()
+                if value is not None
+            }
+            if not preserved(handler, expected, tags):
                 raise ValueError("Format did not preserve the reviewed tag values")
             if image_identity(verified) != expected_images:
                 raise ValueError("Format did not preserve the reviewed artwork.")

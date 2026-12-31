@@ -15,10 +15,6 @@ from picard.cluster import Cluster
 from picard.config import get_config
 from picard.mbjson import (
     countries_from_node,
-    medium_to_metadata,
-    recording_to_metadata,
-    release_to_metadata,
-    track_to_metadata,
 )
 from picard.metadata import Metadata
 from picard.webservice.api_helpers.acoustid import AcoustIdAPIHelper
@@ -37,6 +33,15 @@ from .albums import (
 )
 from .http import MBID, ids, musicbrainz_tag_patch, require, tags
 from .media import directory, opened, safe_relative, stamp
+from .release import (
+    RECORDING_RELATIONSHIPS,
+    build_recording,
+    build_release,
+    missing_recording_relationships,
+    recording_includes,
+    release_includes,
+    release_nodes,
+)
 from .release_audit import compare_covers
 from .release_audit import release_ids as audit_release_ids
 from .settings import preferences as configured_preferences
@@ -171,7 +176,6 @@ def suggest_tracks(observed, candidates):
     return suggestions, notices
 
 
-RELEASE_INCLUDES = "recordings+artist-credits+labels+release-groups"
 SCRIPT_WALL_SECONDS = 60
 
 
@@ -223,7 +227,7 @@ class Providers:
         if (
             not isinstance(response, dict)
             or response.get("status") == "error"
-            or len(dump(response)) > 4_000_000
+            or len(dump(response)) > 24_000_000
         ):
             raise ValueError("Metadata provider rejected the request.")
         with self.worker.store.connect(write=True) as db:
@@ -255,6 +259,40 @@ class Providers:
                 headers={"User-Agent": f"Picarr/0.1 ({contact})"},
             ),
         )
+
+    def release(self, job, release_id):
+        query = {"inc": release_includes()}
+        response = self.musicbrainz(job, f"/release/{release_id}", query)
+        if not missing_recording_relationships(response):
+            return response
+        # MusicBrainz omits recording relationships from large releases.
+        relations, offset = {}, 0
+        while True:
+            page = self.musicbrainz(
+                job,
+                "/recording",
+                {
+                    "release": release_id,
+                    "inc": RECORDING_RELATIONSHIPS,
+                    "limit": "100",
+                    "offset": str(offset),
+                },
+            )
+            recordings = page.get("recordings") or []
+            for recording in recordings:
+                relations[recording["id"]] = recording.get("relations", [])
+            offset += len(recordings)
+            if not recordings or offset >= page.get("recording-count", 0):
+                break
+        for track in release_nodes(response):
+            recording = track["recording"]
+            recording.setdefault("relations", relations.get(recording["id"], []))
+        with self.worker.store.connect(write=True) as db:
+            db.execute(
+                "UPDATE provider_cache SET body=? WHERE key=?",
+                (dump(response), dump([f"/release/{release_id}", query])),
+            )
+        return response
 
     def evaluate_scripts(self, job, script, rows, *, naming=False):
         items = []
@@ -570,12 +608,12 @@ class Providers:
             self.fingerprint(job, rows[0])
             return
         if action in {"release", "recording"}:
-            include = (
-                RELEASE_INCLUDES if action == "release" else "artist-credits+isrcs"
-            )
-            response = self.musicbrainz(
-                job, f"/{action}/{payload['mbid']}", {"inc": include}
-            )
+            if action == "release":
+                response = self.release(job, payload["mbid"])
+            else:
+                response = self.musicbrainz(
+                    job, f"/recording/{payload['mbid']}", {"inc": recording_includes()}
+                )
             if action == "release":
                 with self.worker.store.connect() as db:
                     countries = configured_preferences(db).get("countries", [])
@@ -615,12 +653,16 @@ class Providers:
             response = self.musicbrainz(
                 job,
                 f"/{entity}",
-                {"query": escape_lucene_query(payload["query"]), "limit": "20"},
+                {
+                    "query": payload["query"]
+                    if get_config().setting["use_adv_search_syntax"]
+                    else escape_lucene_query(payload["query"]),
+                    "limit": str(get_config().setting["query_limit"]),
+                },
             )
             result = {
                 "candidates": [
-                    summary(item, entity)
-                    for item in response.get(entity + "s", [])[:20]
+                    summary(item, entity) for item in response.get(entity + "s", [])
                 ],
                 "selection": payload.get("files", []),
             }
@@ -807,8 +849,28 @@ class Providers:
             if not row["local_only"]
         ]
         embedded = audit_release_ids(local)
-        release_ids = {key for file in embedded["files"] for key in file["ids"]}
+        ignore_ids = get_config().setting["ignore_file_mbids"]
+        release_ids = (
+            set()
+            if ignore_ids
+            else {key for file in embedded["files"] for key in file["ids"]}
+        )
         data["audit"] = {"release_ids": embedded}
+        matchable = (
+            [
+                row
+                | {
+                    "tags": {
+                        key: values
+                        for key, values in row["tags"].items()
+                        if not key.startswith("musicbrainz_")
+                    }
+                }
+                for row in local
+            ]
+            if ignore_ids
+            else local
+        )
         forced = payload.get("release")
         candidate_ids = (
             [forced]
@@ -846,11 +908,7 @@ class Providers:
         for candidate in list(dict.fromkeys(candidate_ids))[:8]:
             self.worker.checkpoint(job)
             try:
-                release = self.musicbrainz(
-                    job,
-                    f"/release/{candidate}",
-                    {"inc": RELEASE_INCLUDES},
-                )
+                release = self.release(job, candidate)
                 if release.get("id") != candidate:
                     raise ValueError(
                         "MusicBrainz returned a different release ID than requested."
@@ -886,7 +944,7 @@ class Providers:
                     "MusicBrainz returned incomplete metadata for a candidate release."
                 )
                 continue
-            fit = compare_album(local, details, tracks, preferences)
+            fit = compare_album(matchable, details, tracks, preferences)
             ranked.append((details, fit, tracks))
         ranked.sort(key=lambda result: result[1]["ranking_score"], reverse=True)
         if not ranked:
@@ -900,11 +958,7 @@ class Providers:
         if forced:
             for embedded_id in sorted(release_ids - verified)[:8]:
                 try:
-                    detail = self.musicbrainz(
-                        job,
-                        f"/release/{embedded_id}",
-                        {"inc": RELEASE_INCLUDES},
-                    )
+                    detail = self.release(job, embedded_id)
                     if detail.get("id") == embedded_id:
                         verified.add(embedded_id)
                 except ValueError:
@@ -921,9 +975,17 @@ class Providers:
         reasons = list(dict.fromkeys(request_errors))
         if len(release_ids) > 1 and not forced:
             reasons.append("Local files contain contradictory MusicBrainz release IDs.")
-        if data["audit"]["release_ids"]["counts"].get("invalid") and not forced:
+        if (
+            data["audit"]["release_ids"]["counts"].get("invalid")
+            and not forced
+            and not ignore_ids
+        ):
             reasons.append("Some embedded MusicBrainz release IDs are invalid.")
-        if data["audit"]["release_ids"]["counts"].get("different") and not forced:
+        if (
+            data["audit"]["release_ids"]["counts"].get("different")
+            and not forced
+            and not ignore_ids
+        ):
             reasons.append(
                 "The leading MusicBrainz candidate disagrees with an embedded release ID."
             )
@@ -1114,17 +1176,7 @@ class Providers:
                 if operation == "refresh":
                     if release and release not in refreshed_releases:
                         with self.worker.store.connect(write=True) as db:
-                            db.execute(
-                                "DELETE FROM provider_cache WHERE key=?",
-                                (
-                                    dump(
-                                        [
-                                            f"/release/{release}",
-                                            {"inc": RELEASE_INCLUDES},
-                                        ]
-                                    ),
-                                ),
-                            )
+                            forget_release(db, release)
                         refreshed_releases.add(release)
                     status, result = self.lookup_album(
                         job, album, {"release": release, "preferences": pref}
@@ -1147,11 +1199,7 @@ class Providers:
                         :8
                     ]:
                         try:
-                            detail = self.musicbrainz(
-                                job,
-                                f"/release/{mbid}",
-                                {"inc": RELEASE_INCLUDES},
-                            )
+                            detail = self.release(job, mbid)
                             if detail.get("id") == mbid:
                                 verified.add(mbid)
                         except ValueError:
@@ -1451,8 +1499,7 @@ def summary(item, entity):
 
 
 def recording_candidate(response):
-    metadata = Metadata()
-    recording_to_metadata(response, metadata)
+    metadata = build_recording(response)
     return {
         "recording": response["id"],
         "tags": visible_tags(metadata),
@@ -1474,39 +1521,31 @@ def preferred_release_country(release, preferences):
     )
 
 
+def release_cache_range(release_id):
+    """Bounds of every cached response for a release, whatever was included."""
+    prefix = dump([f"/release/{release_id}"])[:-1] + ","
+    return prefix, prefix + "\uffff"
+
+
+def forget_release(db, release_id):
+    db.execute(
+        "DELETE FROM provider_cache WHERE key>=? AND key<?",
+        release_cache_range(release_id),
+    )
+
+
 def release_tracks(response, preferred_countries=()):
-    release = Metadata()
-    release_to_metadata(response, release)
     country = preferred_release_country(response, preferred_countries)
-    if country:
-        release["releasecountry"] = country
-    media = response.get("media", [])
     result = []
-    for medium in media:
-        base = Metadata(release)
-        medium_to_metadata(medium, base)
-        base["totaldiscs"] = str(len(media))
-        tracks = (
-            ([medium["pregap"]] if medium.get("pregap") else [])
-            + medium.get("tracks", [])
-            + medium.get("data-tracks", [])
+    for node, metadata in build_release(response):
+        if country:
+            metadata["releasecountry"] = country
+        result.append(
+            {
+                "recording": node["recording"]["id"],
+                "track": node["id"],
+                "tags": visible_tags(metadata),
+                "duration": metadata.length,
+            }
         )
-        for track in tracks:
-            metadata = Metadata(base)
-            track_to_metadata(
-                track,
-                SimpleNamespace(
-                    metadata=metadata, append_track_artist=lambda _id: None
-                ),
-            )
-            result.append(
-                {
-                    "recording": track["recording"]["id"],
-                    "track": track["id"],
-                    "tags": visible_tags(metadata),
-                    "duration": metadata.length,
-                }
-            )
-            if len(result) >= 500:
-                return result
     return result

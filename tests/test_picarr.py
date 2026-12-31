@@ -1577,7 +1577,8 @@ def test_artist_normalisation_previews_scoped_credits(service):
     media["albumartist"] = ["日本語"]
     media.save()
     service.scan()
-    row = next(item for item in service.files() if item["path"] == path.name)
+    listed = next(item for item in service.files() if item["path"] == path.name)
+    row = service.request("files/" + listed["id"])
     files = [row["id"]]
     request = {"files": files, "source": "日本語", "preferred": "Nihongo", "mbid": ""}
     service.request("artists/normalise/preview", "POST", request, status=400)
@@ -1813,7 +1814,6 @@ main()
         for change in updated["data"]["changes"]
     )
     service.request(route, "POST", edit | {"action": "ignore"})
-    from picarr.providers import RELEASE_INCLUDES
     from picarr.store import dump
 
     cached_route = "cached-release-tracks/" + release["id"]
@@ -1822,7 +1822,7 @@ main()
         db.execute(
             "INSERT INTO provider_cache VALUES (?, ?, ?)",
             (
-                dump(["/release/" + release["id"], {"inc": RELEASE_INCLUDES}]),
+                dump(["/release/" + release["id"], {"inc": "recordings"}]),
                 dump(release),
                 time.time() + 60,
             ),
@@ -1928,7 +1928,7 @@ def test_one_lookup_and_commit_for_one_hundred_albums(service):
             "artist": {
                 "name": "Fixture Artist",
                 "sort-name": "Fixture Artist",
-                "id": "89ad4ac3-39f7-470e-963a-56509c546377",
+                "id": "90000000-0000-0000-0000-0000000000aa",
             },
         }
     ]
@@ -2414,3 +2414,223 @@ main()
     plan = service.request("changes/preview", "POST", {"files": [row["id"]]})["plan"]
     result = service.job("changes/commit", {"plan": plan, "key": "read-only-commit"})
     assert "read-only" in result["items"][0]["error"], result
+
+
+def test_picard_options_round_trip_and_validation(service):
+    pages = service.request("settings/picard")["pages"]
+    items = {
+        item["name"]: item
+        for page in pages
+        for group in page["groups"]
+        for item in group["items"]
+    }
+    assert items["release_ars"]["value"] is True
+    assert items["standardize_artist_names"]["value"] == "variations"
+    changes = {"use_genres": True, "max_genres": 3, "translation_locales": ["ja"]}
+    saved = service.request("settings/picard", "POST", changes)["pages"]
+    assert [
+        item["value"]
+        for page in saved
+        for group in page["groups"]
+        for item in group["items"]
+        if item["name"] in changes
+    ] == [["ja"], True, 3]
+    for invalid in (
+        {"max_genres": 0},
+        {"use_genres": "yes"},
+        {"ignore_regex": "("},
+        {"server_host": "http://example.org"},
+        {"unknown": 1},
+        {},
+    ):
+        service.request("settings/picard", "POST", invalid, status=400)
+    service.stop()
+    service.start()
+    reset = service.request("settings/picard", "POST", {"max_genres": None})["pages"]
+    assert [
+        item["value"]
+        for page in reset
+        for group in page["groups"]
+        for item in group["items"]
+        if item["name"] in {"use_genres", "max_genres"}
+    ] == [True, 5]
+    assert "picard:use_genres" not in service.request("settings")["preferences"]
+
+
+def test_scan_and_save_options_are_honoured(service):
+    (service.root / ".hidden").mkdir()
+    shutil.copyfile(FIXTURES / "test.flac", service.root / ".hidden" / "a.flac")
+    (service.root / "Skip me").mkdir()
+    shutil.copyfile(FIXTURES / "test.flac", service.root / "Skip me" / "b.flac")
+    service.request(
+        "settings/picard",
+        "POST",
+        {"ignore_hidden_files": True, "ignore_regex": "^Skip me/"},
+    )
+    assert service.scan()["progress"]["read"] == 2
+    path = service.root / "日本語-test.flac"
+    os.utime(path, ns=(1_000_000_000_000_000_000, 1_000_000_000_000_000_000))
+    service.scan()
+    listed = next(item for item in service.files() if item["path"] == path.name)
+    row = service.request("files/" + listed["id"])
+
+    def commit(key):
+        plan = service.request("changes/preview", "POST", {"files": [row["id"]]})
+        return service.job("changes/commit", {"plan": plan["plan"], "key": key})
+
+    service.request("settings/picard", "POST", {"enable_tag_saving": False})
+    service.edit(row, {"title": ["Blocked"]})
+    blocked = commit("options-blocked-1")
+    assert blocked["progress"] == {"written": 0, "failed": 1}, blocked
+    assert path.stat().st_mtime_ns == 1_000_000_000_000_000_000
+    service.request(
+        "settings/picard",
+        "POST",
+        {"enable_tag_saving": True, "preserve_timestamps": True},
+    )
+    saved = commit("options-allowed-1")
+    assert saved["progress"] == {"written": 1, "failed": 0}, saved
+    assert FLAC(path)["title"] == ["Blocked"]
+    assert path.stat().st_mtime_ns == 1_000_000_000_000_000_000
+
+
+@pytest.mark.parametrize("version", ["2.3", "2.4"])
+def test_rich_musicbrainz_tags_survive_every_id3_version(service, version):
+    service.request("settings", "POST", {"id3_tag_version": version})
+    service.scan()
+    listed = next(item for item in service.files() if item["path"].endswith(".mp3"))
+    row = service.request("files/" + listed["id"])
+    patch = {
+        "artists": ["First", "Second"],
+        "artist": ["First feat. Second"],
+        "musicbrainz_artistid": ["a", "b"],
+        "isrc": ["JPXX01234567", "JPXX01234568"],
+        "originaldate": ["2021-09-15"],
+        "originalyear": ["2021"],
+        "date": ["2021-09-15"],
+        "genre": ["J-Pop", "Rock"],
+        "composer": ["One", "Two"],
+        "lyricist": ["Three"],
+        "producer": ["Four", "Five"],
+        "performer:drums (drum set)": ["Six"],
+        "writer": ["Seven", "Eight"],
+        "tracknumber": ["1"],
+        "totaltracks": ["9"],
+        "discnumber": ["1"],
+        "totaldiscs": ["2"],
+        "releasetype": ["album", "compilation"],
+    }
+    service.edit(row, patch)
+    plan = service.request("changes/preview", "POST", {"files": [row["id"]]})
+    done = service.job(
+        "changes/commit", {"plan": plan["plan"], "key": "rich-tags-" + version}
+    )
+    failures = service.request(f"jobs/{done['id']}")["items"]
+    assert done["progress"] == {"written": 1, "failed": 0}, failures
+
+
+def test_metadata_options_shape_musicbrainz_tags(service):
+    service.stop()
+    artist = {
+        "id": "90000000-0000-0000-0000-0000000000aa",
+        "name": "米津玄師",
+        "sort-name": "Yonezu, Kenshi",
+        "aliases": [
+            {
+                "name": "Kenshi Yonezu",
+                "sort-name": "Yonezu, Kenshi",
+                "locale": "en",
+                "primary": True,
+                "type": "Artist name",
+            }
+        ],
+        "genres": [{"name": "j-pop", "count": 4}],
+    }
+    credit = [{"name": "米津玄師", "joinphrase": "", "artist": artist}]
+    composer = {
+        "type": "composer",
+        "target-type": "artist",
+        "direction": "backward",
+        "attributes": [],
+        "artist": {"id": "90000000-0000-0000-0000-0000000000bb", "name": "Writer"}
+        | {"sort-name": "Writer"},
+    }
+    recording = {
+        "id": "90000000-0000-0000-0000-0000000000cc",
+        "title": "Song",
+        "artist-credit": credit,
+        "isrcs": ["JPXX01234567"],
+    }
+    release = {
+        "id": "90000000-0000-0000-0000-0000000000dd",
+        "title": "Album",
+        "artist-credit": credit,
+        "release-group": {
+            "id": "90000000-0000-0000-0000-0000000000ee",
+            "title": "Album",
+            "primary-type": "Album",
+            "first-release-date": "2020-08-05",
+            "artist-credit": credit,
+            "genres": [{"name": "rock", "count": 5}, {"name": "pop", "count": 1}],
+        },
+        "media": [
+            {
+                "position": 1,
+                "format": "CD",
+                "track-count": 1,
+                "tracks": [
+                    {
+                        "id": "90000000-0000-0000-0000-0000000000ff",
+                        "position": 1,
+                        "number": "1",
+                        "title": "Song",
+                        "artist-credit": credit,
+                        "recording": recording,
+                    }
+                ],
+            }
+        ],
+    }
+    service.start(
+        bootstrap=f"""
+from picarr.providers import Providers
+from picarr.__main__ import main
+release = {release!r}
+relation = {composer!r}
+def provider(self, job, route, query):
+    if route == "/recording":
+        return {{"recording-count": 1, "recordings": [
+            {{"id": release["media"][0]["tracks"][0]["recording"]["id"],
+              "relations": [relation]}}]}}
+    return release
+Providers.musicbrainz = provider
+main()
+"""
+    )
+
+    def proposed():
+        done = service.job("matches", {"action": "release", "mbid": release["id"]})
+        assert done["state"] == "done", done
+        return done["progress"]["tracks"][0]["tags"]
+
+    plain = proposed()
+    assert plain["artist"] == ["米津玄師"]
+    assert plain["isrc"] == ["JPXX01234567"]
+    assert plain["releasetype"] == ["album"]
+    assert plain["originaldate"] == ["2020-08-05"]
+    assert "genre" not in plain and "composer" not in plain
+    service.request(
+        "settings/picard",
+        "POST",
+        {
+            "translate_artist_names": True,
+            "use_genres": True,
+            "min_genre_usage": 50,
+            "join_genres": "; ",
+            "track_ars": True,
+        },
+    )
+    rich = proposed()
+    assert rich["artist"] == ["Kenshi Yonezu"]
+    assert rich["genre"] == ["Rock"]
+    assert rich["composer"] == ["Writer"]

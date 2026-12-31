@@ -5,9 +5,11 @@ import errno
 import json
 import logging
 import os
+import re
 import time
 from pathlib import Path
 
+from . import picard_options
 from .albums import (
     album_identity,
     indexed_album_key,
@@ -26,7 +28,6 @@ from .media import (
     stamp,
 )
 from .providers import Providers
-from .settings import preferences as configured_preferences
 from .store import Problem, dump, normalize, uid
 
 LOGGER = logging.getLogger(__name__)
@@ -40,11 +41,26 @@ def printable(path):
     return os.fsencode(path).decode("utf-8", "backslashreplace")
 
 
-def enumerate_audio(fd, extensions, skipped, prefix=""):
+def ignore_filter():
+    """Picard's "ignored files" options as a test on (name, relative path)."""
+    from picard.config import get_config
+
+    setting = get_config().setting
+    hidden = setting["ignore_hidden_files"]
+    pattern = setting["ignore_regex"]
+    matcher = re.compile(pattern) if pattern else None
+    return lambda name, path: (
+        (hidden and name.startswith(".")) or bool(matcher and matcher.search(path))
+    )
+
+
+def enumerate_audio(fd, extensions, skipped, prefix="", ignored=None):
     """Yield audio files, collecting (code, path) for entries that cannot be indexed."""
     with os.scandir(fd) as entries:
         for entry in entries:
             path = prefix + entry.name
+            if ignored and ignored(entry.name, path):
+                continue
             try:
                 entry.name.encode("utf-8")
             except UnicodeEncodeError:
@@ -60,7 +76,9 @@ def enumerate_audio(fd, extensions, skipped, prefix=""):
                     skipped.append(("folder_permission", path + "/"))
                     continue
                 try:
-                    yield from enumerate_audio(child, extensions, skipped, path + "/")
+                    yield from enumerate_audio(
+                        child, extensions, skipped, path + "/", ignored
+                    )
                 finally:
                     os.close(child)
             elif (
@@ -129,6 +147,7 @@ class Worker:
 
     def step(self):
         with self.store.connect() as db:
+            picard_options.apply(db)
             row = db.execute(
                 "SELECT * FROM jobs WHERE state='queued' ORDER BY created LIMIT 1"
             ).fetchone()
@@ -334,7 +353,10 @@ class Worker:
                     skipped = []
                     unchanged = []
                     for parent, name, relative in enumerate_audio(
-                        root_fd, self.media.extensions, skipped
+                        root_fd,
+                        self.media.extensions,
+                        skipped,
+                        ignored=ignore_filter(),
                     ):
                         if self.stopped.is_set():
                             raise Cancelled
@@ -504,19 +526,6 @@ class Worker:
                 refresh_album(db, group)
 
     def commit(self, job, payload):
-        from picard.config import get_config
-
-        with self.store.connect() as db:
-            id3v23 = configured_preferences(db)["id3_tag_version"] == "2.3"
-        config = get_config().setting
-        previous = config["write_id3v23"]
-        config["write_id3v23"] = id3v23
-        try:
-            return self.commit_files(job, payload)
-        finally:
-            config["write_id3v23"] = previous
-
-    def commit_files(self, job, payload):
         progress = {"written": 0, "failed": 0}
         for change in payload["changes"]:
             self.checkpoint(job, progress)
@@ -715,6 +724,12 @@ class Worker:
             self.finalize(entry["job"], row, current, metadata, destination)
 
     def write_file(self, job, change):
+        from picard.config import get_config
+
+        if not get_config().setting["enable_tag_saving"]:
+            raise ValueError(
+                "Writing tags is turned off in Preferences. Nothing was changed."
+            )
         file_id = change["id"]
         temporary = ".picarr-" + uid()
         with self.store.connect(write=True) as db:

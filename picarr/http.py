@@ -23,6 +23,7 @@ from picard.const import (
 from picard.const.countries import RELEASE_COUNTRIES
 from picard.script.parser import ScriptParser
 
+from . import picard_options
 from .albums import (
     accept_proposal,
     album_members,
@@ -148,13 +149,13 @@ def edit_files(db, data):
 
 def tags(value):
     require(
-        isinstance(value, dict) and len(value) <= 100, "Expected up to 100 tag edits."
+        isinstance(value, dict) and len(value) <= 500, "Expected up to 500 tag edits."
     )
     for key, values in value.items():
         require(TAG.fullmatch(key) and key == key.strip().lower(), "Invalid tag name.")
         if values is not None:
             require(
-                isinstance(values, list) and 0 < len(values) <= 64,
+                isinstance(values, list) and 0 < len(values) <= 500,
                 "Use a value list or null to remove a tag.",
             )
             require(
@@ -172,8 +173,8 @@ def musicbrainz_tag_patch(source, protected):
     for key, values in source.items():
         if key in protected:
             continue
-        populated = [value for value in values or [] if value.strip()]
-        if populated:
+        populated = [value[:4096] for value in values or [] if value.strip()][:500]
+        if populated and TAG.fullmatch(key):
             patch[key] = populated
     return patch
 
@@ -499,16 +500,16 @@ class Handler(BaseHTTPRequestHandler):
                         )
                     ],
                 }
+            if route == ["settings", "picard"]:
+                return {"pages": picard_options.catalogue(db)}
             if len(route) == 2 and route[0] == "cached-release-tracks":
-                from .providers import RELEASE_INCLUDES, release_tracks
+                from .providers import release_cache_range, release_tracks
 
                 require(MBID.fullmatch(route[1]), "Enter a MusicBrainz release ID.")
                 cached = db.execute(
-                    "SELECT body FROM provider_cache WHERE key=? AND expires>?",
-                    (
-                        dump([f"/release/{route[1]}", {"inc": RELEASE_INCLUDES}]),
-                        time.time(),
-                    ),
+                    "SELECT body FROM provider_cache WHERE key>=? AND key<? "
+                    "AND expires>? ORDER BY expires DESC LIMIT 1",
+                    (*release_cache_range(route[1]), time.time()),
                 ).fetchone()
                 return {
                     "tracks": release_tracks(
@@ -1041,6 +1042,9 @@ class Handler(BaseHTTPRequestHandler):
                             (key, dump(value)),
                         )
                     return {"preferences": configured_preferences(db)}, 200
+                if route == ["settings", "picard"]:
+                    picard_options.save(db, data)
+                    return {"pages": picard_options.catalogue(db)}, 200
                 if route == ["settings", "artist-rule"]:
                     mbid = data.get("mbid")
                     require(

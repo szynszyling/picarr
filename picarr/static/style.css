@@ -214,3 +214,107 @@
   font-size: .75rem;
   font-weight: 700;
 }
+
+/* Preference rows: full-width touch targets for Picard's options */
+.pref-heading {
+  padding: .25rem .25rem .35rem;
+  font-size: .75rem;
+  font-weight: 700;
+  color: rgb(125 125 125);
+  text-transform: uppercase;
+}
+
+.pref-group {
+  border: 1px solid rgb(128 128 128 / 30%);
+  border-radius: .75rem;
+  overflow: hidden;
+  font-size: .875rem;
+}
+
+.pref-item + .pref-item {
+  border-top: 1px solid rgb(128 128 128 / 22%);
+}
+
+.pref-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+  min-height: 48px;
+  padding: .55rem .75rem;
+}
+
+.pref-stacked {
+  flex-direction: column;
+  align-items: stretch;
+  gap: .4rem;
+}
+
+.pref-label {
+  display: block;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.pref-label small {
+  display: block;
+  margin-top: .1rem;
+  font-size: .75rem;
+  color: rgb(125 125 125);
+}
+
+.dark .pref-label small,
+.dark .pref-heading {
+  color: rgb(160 160 160);
+}
+
+.pref-field {
+  width: 100%;
+  min-height: 40px;
+  padding: .4rem .6rem;
+  border-radius: .5rem;
+}
+
+.pref-number {
+  flex: none;
+  width: 5.5rem;
+  text-align: end;
+}
+
+#app input[type=checkbox].pref-switch {
+  flex: none;
+  display: block;
+  position: relative;
+  width: 44px;
+  height: 26px;
+  border-radius: 13px !important;
+  cursor: pointer;
+  transition: background-color .15s;
+}
+
+#app input[type=checkbox].pref-switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--text);
+  transform: none;
+  transition: transform .15s;
+}
+
+#app input[type=checkbox].pref-switch:checked::after {
+  background: #fff;
+  transform: translateX(18px);
+}
+
+.pref-reset {
+  margin: -.3rem .75rem .35rem;
+  min-height: 32px;
+  font-size: .75rem;
+  color: rgb(27 145 213);
+}

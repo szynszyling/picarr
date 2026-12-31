@@ -1630,12 +1630,28 @@
       ['duplicate_candidates','Possible duplicates'],['inconsistent_album_artists','Inconsistent album artists']
     ];
 
-    const settingsPages = ['General & providers', 'Metadata', 'Release preferences', 'Matching', 'Cover art',
-      'File naming & moving', 'Tags & formats', 'Tagging scripts', 'Library & indexing', 'Jobs & recovery', 'Interface'];
-    let settingsData, settingsRoots = [];
+    const settingsPages = [
+      ['General & providers','MusicBrainz, AcoustID and access'],
+      ['Metadata','Translation, artist names, relationships'],
+      ['Genres','Genres from MusicBrainz'],
+      ['Release preferences','Preferred countries, formats and types'],
+      ['Matching','Thresholds, search and server'],
+      ['Cover art','Resolution and checks'],
+      ['File naming & moving','Scripts and allowed characters'],
+      ['Tags & formats','What happens to files on save'],
+      ['Tagging scripts','Scripts and their order'],
+      ['Library & indexing','Scanning and ignored files'],
+      ['Jobs & recovery','Activity, reconcile and backup'],
+      ['Interface','Theme and density']];
+    // Picard's option groups shown on each preference page
+    const picardSections = {'Metadata':'metadata', 'Genres':'genres', 'Matching':'lookup',
+      'File naming & moving':'naming', 'Tags & formats':'tags', 'Library & indexing':'scanning'};
+    let settingsData, settingsRoots = [], picardPages = [];
 
     async function openSettingsPage(name) {
-      [settingsData,settingsRoots] = await Promise.all([api('settings'),api('roots')]);
+      let picard;
+      [settingsData,settingsRoots,picard] = await Promise.all([api('settings'),api('roots'),api('settings/picard')]);
+      picardPages = picard.pages;
       state.prefPage = name;
       state.modal = 'pref-page';
       render();
@@ -1670,6 +1686,47 @@
       </form>`;
     }
 
+    async function savePicardOption(name, value) {
+      try {
+        picardPages = (await api('settings/picard','POST',{[name]:value})).pages;
+      } finally {
+        render();
+      }
+    }
+
+    function picardOption(item) {
+      const label = `<span class="pref-label">${esc(item.label)}${item.help?`<small>${esc(item.help)}</small>`:''}</span>`;
+      const save = read => listen('change', async function() { await savePicardOption(item.name, read(this)); });
+      const attributes = `data-option="${item.name}" aria-label="${esc(item.label)}"`;
+      let control, row = 'pref-row';
+      if (item.type==='bool') {
+        control = `<input type="checkbox" class="pref-switch" ${attributes} ${item.value?'checked':''} ${save(input=>input.checked)}>`;
+      } else if (item.type==='int') {
+        control = `<input type="number" inputmode="numeric" class="pref-field pref-number" ${attributes} value="${item.value}" min="${item.min}" max="${item.max}" ${save(input=>input.value===''?null:Number(input.value))}>`;
+      } else {
+        row += ' pref-stacked';
+        if (item.type==='choice') control = `<select class="pref-field" ${attributes} ${save(input=>input.value)}>
+          ${item.choices.map(([key,title])=>`<option value="${esc(key)}" ${key===item.value?'selected':''}>${esc(title)}</option>`).join('')}</select>`;
+        else if (item.type==='longtext') control = `<textarea class="pref-field" rows="5" ${attributes} ${save(input=>input.value)}>${esc(item.value)}</textarea>`;
+        else if (item.type==='list') control = `<input class="pref-field" autocapitalize="none" autocorrect="off" spellcheck="false" ${attributes} value="${esc(item.value.join(', '))}" ${save(input=>input.value.split(/[\s,]+/).filter(Boolean))}>`;
+        else control = `<input class="pref-field" autocapitalize="none" autocorrect="off" spellcheck="false" ${attributes} value="${esc(item.value)}" ${save(input=>input.value)}>`;
+      }
+      const changed = JSON.stringify(item.value) !== JSON.stringify(item.default);
+      return `<div class="pref-item">
+        <label class="${row}">${label}${control}</label>
+        ${changed?`<button type="button" class="pref-reset" aria-label="Reset ${esc(item.label)}" ${listen('click',async()=>savePicardOption(item.name,null))}>Reset to default</button>`:''}
+      </div>`;
+    }
+
+    function picardSection(name) {
+      const page = picardPages.find(entry=>entry.id===picardSections[name]);
+      if (!page) return '';
+      return page.groups.map(group=>`<section>
+        ${group.title===name?'':`<h3 class="pref-heading">${esc(group.title)}</h3>`}
+        <div class="pref-group">${group.items.map(picardOption).join('')}</div>
+      </section>`).join('') + '<p class="text-slate-500">Changes save at once and apply to the next lookup, scan or save.</p>';
+    }
+
     async function openSettingAlbumAction(action) {
       if (inOpenAlbum()) return openAlbumOperation([state.libScope.id],action);
       await reloadWorkspaceAlbums();
@@ -1690,7 +1747,7 @@
         settingInput('minimum_compatibility','Minimum album compatibility (%)',{min:70,max:100}) +
         settingInput('minimum_track_compatibility','Minimum track compatibility (%)',{min:60,max:100}) +
         settingInput('ambiguity_margin','Edition ambiguity margin (percentage points)',{min:0,max:15,step:0.1}) +
-        '<p>Picarr checks embedded release IDs on every lookup. Conflicting IDs appear in album review.</p>');
+        '<p>Unless IDs are ignored above, conflicting release IDs in files appear in album review.</p>');
       if (name==='Cover art') return settingsForm(['cover_resolution','cover_tolerance'],
         settingInput('cover_resolution','Preferred cover art resolution',{options:[
           ['250','250 px'],['500','500 px'],['1200','1200 px'],['original','Original'],
@@ -1698,6 +1755,7 @@
         settingInput('cover_tolerance','Cover comparison tolerance (%)',{min:1,max:25}) +
         '<p>Picarr compares front covers against Cover Art Archive. Retrieval and comparison leave embedded artwork unchanged until Commit.</p>') +
         albumButton('Check IDs and covers for selected albums',()=>openSettingAlbumAction('audit'));
+      if (name==='Genres') return '';
       if (name==='Metadata') return `
         ${settingsForm(['preserve_tags'],`<label class="block space-y-1"><span class="font-semibold">Preserve tags during automatic matching</span>
           <textarea name="preserve_tags" rows="3" placeholder="One lowercase tag name per line" class="w-full p-2 rounded-xl bg-slate-100 dark:bg-slate-800">${esc(settingsData.preferences.preserve_tags.join('\n'))}</textarea></label>`)}
@@ -1873,16 +1931,18 @@
       }
 
       if (state.modal === 'preferences') {
-        return dialogWrap('Preferences', `<div class="space-y-2">
-          ${settingsPages.map(name=>`
-            <button ${listen("click", async () => openSettingsPage(name))} class="w-full p-3 rounded-xl bg-slate-100 dark:bg-slate-800 text-left font-semibold">${esc(name)} ›</button>`).join('')}
+        return sheetWrap('Preferences', `<div class="pref-group">
+          ${settingsPages.map(([name,summary])=>`<div class="pref-item">
+            <button ${listen("click", async () => openSettingsPage(name))} class="pref-row w-full text-left">
+              <span class="pref-label font-semibold">${esc(name)}<small class="font-normal">${esc(summary)}</small></span><span aria-hidden="true">›</span>
+            </button></div>`).join('')}
         </div>`);
       }
       if (state.modal === 'pref-page') {
-        return dialogWrap(state.prefPage, `<div class="space-y-3 text-xs">
-          <button ${listen("click", () => { state.modal='preferences'; render(); })}>‹ All preferences</button>
+        return sheetWrap(esc(state.prefPage), `<div class="space-y-3 text-xs">
+          ${picardSection(state.prefPage)}
           ${settingsContent(state.prefPage)}
-        </div>`);
+        </div>`, '', () => { state.modal='preferences'; render(); });
       }
 
       // --- SETTINGS / STATUS SHEET ---
@@ -2996,7 +3056,8 @@
       // A sheet that is already open should redraw in place: no replayed animation, same scroll
       const same = state.modal && state.modal === state.shownModal;
       const scrolls = same ? [...document.querySelectorAll('#app [class*="overflow-y-auto"]')].map(e => e.scrollTop) : [];
-      if (!same) state.sheetExpanded = false;
+      // Preferences are long lists: open them at full height
+      if (!same) state.sheetExpanded = ['preferences','pref-page'].includes(state.modal);
       // Selecting a row redraws the screen: keep the list's place and don't replay the selection bar
       const place = () => [state.view, state.libMode, state.libScope?.name, state.activeWsId, state.wsFilter, state.libFilter].join('|');
       const lists = () => [...document.querySelectorAll('#app [class*="overflow-y-auto"]')].filter(e => !e.closest('.z-40'));
@@ -3014,7 +3075,7 @@
       });
       document.querySelectorAll('#app .animate-slide-up').forEach(el => {
         el.classList.add('drag-sheet');
-        if (el.closest('.z-40') && same && state.sheetExpanded) el.classList.add('expanded');
+        if (el.closest('.z-40') && state.sheetExpanded) el.classList.add('expanded');
         el.insertAdjacentHTML('afterbegin', '<div class="grab" aria-hidden="true"><span></span></div>');
       });
       if (same) {
