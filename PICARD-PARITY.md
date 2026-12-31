@@ -58,7 +58,7 @@ have yet. **Not applicable** belongs to a desktop program.
 | Generate fingerprints | Partial | Part of the AcoustID scan |
 | Submit AcoustIDs and ISRCs | Needs account | |
 | Submit cluster as release | Done | Opens a pre-filled MusicBrainz form to check and submit |
-| Submit file as recording | To do | |
+| Submit file as recording | Done | From the track's Info tab, when it has no recording ID |
 | Collections | Needs account | |
 | Play | Done | Formats the browser can decode |
 | Log and history | Partial | Activity lists jobs and failures |

@@ -2278,8 +2278,10 @@
               <div class="text-[11px] font-mono text-slate-500 break-all">${esc(t.path)}</div>
               <div class="shrink-0">${statusBadge(t.status, t.hasConflict)}</div>
             </div>
-            <button ${listen("click", () => playTrack(state.editingTrackId, t.title))} class="pref-play">▶ Play</button>
-            <button ${listen("click", () => askTrash([{id:state.editingTrackId, path:editorFile.path}]))} class="pref-play">Move to trash…</button>
+            <div class="grid grid-cols-2 gap-2">
+              <button ${listen("click", () => playTrack(state.editingTrackId, t.title))} class="pref-play">▶ Play</button>
+              <button ${listen("click", () => askTrash([{id:state.editingTrackId, path:editorFile.path}]))} class="pref-play">Move to trash…</button>
+            </div>
 
             ${t.status==='readonly' ? `<div class="p-3 rounded-2xl bg-slate-100 dark:bg-slate-800 text-xs flex gap-2 items-start">${icons.lock}<div><strong>Read-only format:</strong> WAV metadata writes are limited. Convert to FLAC for full tagging.</div></div>` : ''}
 
@@ -2874,7 +2876,19 @@
         <h3 class="pref-heading">MusicBrainz</h3>
         ${links.length ? `<div class="pref-group">${links.map(([label,url])=>`<div class="pref-item">
           <a class="pref-row" href="${url}" target="_blank" rel="noopener noreferrer"><span>${label}</span><span aria-hidden="true">↗</span></a></div>`).join('')}</div>`
-          : '<p class="text-xs text-slate-500">No MusicBrainz IDs in this file yet.</p>'}`;
+          : '<p class="text-xs text-slate-500">No MusicBrainz IDs in this file yet.</p>'}
+        ${tags.musicbrainz_recordingid?.length || !tags.title?.length ? '' : renderRecordingSeed(tags, i.length)}`;
+    }
+
+    // Picard's "submit file as recording": MusicBrainz opens with these filled in
+    function renderRecordingSeed(tags, seconds) {
+      const fields = {'edit-recording.name':tags.title[0]};
+      if (tags.artist?.length) fields['edit-recording.artist_credit.names.0.name'] = tags.artist[0];
+      if (seconds) fields['edit-recording.length'] = `${Math.floor(seconds/60)}:${String(Math.floor(seconds%60)).padStart(2,'0')}`;
+      return `<form method="post" action="https://musicbrainz.org/recording/create" target="_blank" rel="noopener">
+        ${Object.entries(fields).map(([key,value])=>`<input type="hidden" name="${esc(key)}" value="${esc(value)}">`).join('')}
+        <button type="submit" class="pref-play">Add to MusicBrainz as a recording ↗</button>
+      </form>`;
     }
 
     async function openTrackEditor(id) {
