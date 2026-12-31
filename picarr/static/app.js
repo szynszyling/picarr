@@ -1213,6 +1213,11 @@
               await setAlbumLocalManagement(lookupEnabled,true);
             }]
           ] : []),
+          ...(lookupEnabled.length && current.albums.length === 1 && inOpenAlbum() ? [['Look up from rip log','media-optical', async () => {
+            const {files} = await api('edits/inspect','POST',{album:current.albums[0],matrix:true});
+            await closeModal();
+            await startMatch({action:'cdlog', files:files.map(file=>file.id)});
+          }]] : []),
           ...(local.length ? [['Enable lookup','picard-auto-tag', async () => {
             await closeModal();
             await setAlbumLocalManagement(local,false);
@@ -3117,7 +3122,7 @@
     async function startMatch(request) {
       if (inOpenAlbum()) state.modal = 'album-match';
       else await navigate('search');
-      if (request.action === 'lookup' || request.action === 'search' || request.action === 'fingerprint') savedResults = [];
+      if (['lookup','search','fingerprint','cdlog'].includes(request.action)) savedResults = [];
       state.mbState = 'loading';
       state.mbMappingOpen = false;
       render();

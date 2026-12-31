@@ -26,7 +26,7 @@ have yet. **Not applicable** belongs to a desktop program.
 | Matching | Partial | Picarr scores whole albums with its own thresholds in place of Picard's |
 | Lookup | Partial | Automatic analysis and clustering of new files are to do |
 | Fingerprinting | Partial | Key comes from the environment. Saving fingerprints to tags is to do |
-| CD lookup | To do | A server has no drive to offer a phone; lookup from rip logs and disc ID tags is possible |
+| CD lookup | Partial | From rip logs (EAC, XLD, whipper, cyanrip, dBpoweramp) or a pasted disc ID; a server has no drive |
 | Scripting | Partial | Ordered tagging presets and naming scripts |
 | Advanced: ignored files | Done | |
 | Option profiles | To do | |
@@ -52,7 +52,7 @@ have yet. **Not applicable** belongs to a desktop program.
 | Open in browser | Done | MusicBrainz links on each track's Info tab |
 | File information | Done | |
 | Tags from file names | Done | Preview, then drafts |
-| Look up by disc ID | Partial | Paste a disc ID into Search; reading rip logs is to do |
+| Look up by disc ID | Done | Paste it into Search, or use "Look up from rip log" on an album |
 | Look up by ISRC | Done | Paste an ISRC into Search |
 | Show cover art in full | Done | Tap the cover on a track |
 | Generate fingerprints | Partial | Part of the AcoustID scan |

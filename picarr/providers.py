@@ -23,7 +23,7 @@ from picard.webservice.api_helpers.musicbrainz import (
     escape_lucene_query,
 )
 
-from . import cover_archive
+from . import cover_archive, riplog
 from .album_match import compare_album, value
 from .albums import (
     album_members,
@@ -62,6 +62,7 @@ def enqueue_request(db, data):
             "versions",
             "cluster",
             "fingerprint",
+            "cdlog",
         },
         "Unknown metadata action.",
     )
@@ -84,7 +85,7 @@ def enqueue_request(db, data):
             entity in ("release", "recording", "artist"), "Invalid MusicBrainz entity."
         )
         payload.update(query=query, entity=entity)
-    if action in {"lookup", "cluster", "fingerprint"} or data.get("files"):
+    if action in {"lookup", "cluster", "fingerprint", "cdlog"} or data.get("files"):
         payload["files"] = ids(data.get("files"))
     if action != "cluster" and payload.get("files"):
         payload["files"] = [
@@ -607,6 +608,47 @@ class Providers:
             job, {"candidates": candidates, "selection": [row["id"]]}
         )
 
+    def rip_log_lookup(self, job, rows):
+        """Releases for the discs described by the rip logs next to these files."""
+        folders = {}
+        for row in rows:
+            folder = Path(row["path"]).parent
+            folders[row["root"], folder] = row["root_identity"]
+            # Logs for a multi-disc set often sit above the disc folders.
+            if re.fullmatch(r"(?i)(cd|disc|disk)[ _.-]*[0-9]+", folder.name):
+                folders[row["root"], folder.parent] = row["root_identity"]
+        discs = {}
+        for (root, folder), identity in folders.items():
+            if root not in self.worker.roots:
+                continue
+            try:
+                for disc in riplog.discs(
+                    self.worker.roots[root][1], identity, folder.parts
+                ):
+                    discs[disc.id] = disc
+            except OSError:
+                raise ValueError("The album folder is unavailable.") from None
+        if not discs:
+            raise ValueError(
+                "No readable rip log (EAC, XLD, whipper, cyanrip or dBpoweramp) "
+                "was found beside these files."
+            )
+        releases = {}
+        for disc in list(discs.values())[:5]:
+            self.worker.checkpoint(job)
+            response = self.musicbrainz(
+                job,
+                f"/discid/{disc.id}",
+                # The table of contents finds close matches for unknown discs.
+                {"toc": disc.toc_string, "inc": "artist-credits+labels+media"},
+            )
+            for item in response.get("releases", []):
+                releases[item["id"]] = summary(item, "release")
+        return {
+            "candidates": list(releases.values())[:100],
+            "selection": [row["id"] for row in rows],
+        }
+
     def matches(self, job, payload):
         action = payload["action"]
         with self.worker.store.connect() as db:
@@ -619,6 +661,10 @@ class Providers:
             return
         if action == "fingerprint":
             self.fingerprint(job, rows[0])
+            return
+        if action == "cdlog":
+            result = self.rip_log_lookup(job, rows)
+            self.worker.checkpoint(job, result)
             return
         if action in {"release", "recording"}:
             if action == "release":

@@ -3042,3 +3042,45 @@ def test_discouraged_release_types_rank_lower(service):
         },
     )
     assert service.request("album-preferences")["discouraged"] == ["Live"]
+
+
+def test_lookup_from_a_rip_log(service):
+    service.stop()
+    service.start(
+        bootstrap="""
+from picarr.providers import Providers
+from picarr.__main__ import main
+def provider(self, job, route, query):
+    assert route.startswith("/discid/") and query["toc"].startswith("1 2 "), query
+    return {"releases": [{"id": "90000000-0000-0000-0000-000000000001",
+                          "title": "From the log"}]}
+Providers.musicbrainz = provider
+main()
+"""
+    )
+    folder = service.root / "Ripped"
+    folder.mkdir()
+    audio = next(service.root.glob("*.flac"))
+    (folder / "01.flac").write_bytes(audio.read_bytes())
+    (folder / "rip.log").write_text(
+        "Exact Audio Copy V1.0\n\nTOC of the extracted CD\n\n"
+        "     Track |   Start  |  Length  | Start sector | End sector\n"
+        "    ---------------------------------------------------------\n"
+        "        1  |  0:00.00 |  4:00.00 |         0    |    17999\n"
+        "        2  |  4:00.00 |  3:00.00 |     18000    |    31499\n\n"
+    )
+    service.scan()
+    listed = next(
+        item
+        for item in service.request("library/files")["items"]
+        if item["path"] == "Ripped/01.flac"
+    )
+    done = service.job("matches", {"action": "cdlog", "files": [listed["id"]]})
+    assert done["state"] == "done", done
+    assert [item["title"] for item in done["progress"]["candidates"]] == [
+        "From the log"
+    ]
+
+    (folder / "rip.log").write_text("not a rip log\n")
+    done = service.job("matches", {"action": "cdlog", "files": [listed["id"]]})
+    assert done["state"] == "failed" and "rip log" in done["error"], done
