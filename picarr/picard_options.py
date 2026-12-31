@@ -233,10 +233,62 @@ PAGES = [
         ],
     },
     {
-        "id": "naming",
-        "title": "Filename compatibility",
-        "summary": "Characters allowed in new file names",
+        "id": "cover",
+        "title": "Cover art",
+        "summary": "Embedded pictures and cover files",
         "groups": [
+            {
+                "title": "Embedded in tags",
+                "items": [
+                    toggle("save_images_to_tags", "Embed cover art in tags"),
+                    toggle(
+                        "embed_only_one_front_image",
+                        "Embed only one front image",
+                        "Other embedded pictures are removed on save.",
+                    ),
+                ],
+            },
+            {
+                "title": "Cover files",
+                "items": [
+                    toggle(
+                        "save_images_to_files",
+                        "Save cover art as files",
+                        "Written beside the audio whenever a file is saved.",
+                    ),
+                    text(
+                        "cover_image_filename",
+                        "File name",
+                        "Without extension. %album% and other variables work.",
+                        maximum=100,
+                    ),
+                    toggle("save_images_overwrite", "Overwrite existing cover files"),
+                    toggle("save_only_one_front_image", "Save only one front image"),
+                    toggle(
+                        "image_type_as_filename",
+                        "Name other images after their type",
+                    ),
+                ],
+            },
+        ],
+    },
+    {
+        "id": "naming",
+        "title": "Moving and file names",
+        "summary": "What happens around a move",
+        "groups": [
+            {
+                "title": "When files move",
+                "items": [
+                    toggle(
+                        "move_additional_files",
+                        "Move other files along",
+                        "Once the last audio file leaves a folder.",
+                    ),
+                    text("move_additional_files_pattern", "Files to move"),
+                    toggle("delete_empty_dirs", "Delete folders left empty"),
+                ],
+            },
             {
                 "title": "Replacements",
                 "items": [
@@ -246,7 +298,7 @@ PAGES = [
                         "Replace spaces with underscores",
                     ),
                 ],
-            }
+            },
         ],
     },
     {
@@ -305,11 +357,13 @@ OPTIONS = {
     for item in group["items"]
 }
 
+# Where Picarr starts out differently from Picard, to leave existing files alone.
+DEFAULTS = {"embed_only_one_front_image": False}
 HOST = re.compile(r"[A-Za-z0-9.-]{1,253}")
 
 
 def default(name):
-    value = Option.registry[("setting", name)].default
+    value = DEFAULTS.get(name, Option.registry[("setting", name)].default)
     return getattr(value, "value", value)
 
 
@@ -396,6 +450,11 @@ def validate(item, value):
         )
         if item["name"] == "server_host":
             check(HOST.fullmatch(value), "enter a host name without http://.")
+        if item["name"] == "cover_image_filename":
+            check(
+                value.strip(". ") and not set(value) & set("/\\$"),
+                "enter a plain file name without folders or functions.",
+            )
         if item["name"] == "va_name":
             check(value.strip(), "cannot be empty.")
         if item["name"] == "replace_dir_separator":

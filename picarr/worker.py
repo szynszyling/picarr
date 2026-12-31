@@ -9,7 +9,7 @@ import re
 import time
 from pathlib import Path
 
-from . import picard_options
+from . import picard_options, sidecars
 from .albums import (
     album_identity,
     indexed_album_key,
@@ -688,6 +688,16 @@ class Worker:
                         raise ValueError("Destination identity changed during rename.")
                 _, metadata = self.media.load(fd, destination.name)
                 self.finalize(job, row, stamp(found), metadata, destination)
+            try:
+                sidecars.after_move(
+                    root,
+                    row["root_identity"],
+                    source,
+                    destination,
+                    self.media.extensions,
+                )
+            except OSError:
+                LOGGER.warning("Additional files were not moved", exc_info=True)
         except Exception:
             with self.store.connect(write=True) as db:
                 db.execute(
@@ -768,7 +778,7 @@ class Worker:
                 if stamp(info) != row["stamp"]:
                     raise ValueError("File changed on disk after indexing.")
                 try:
-                    prepared, metadata = self.media.prepare(
+                    prepared, metadata, images = self.media.prepare(
                         fd,
                         parent,
                         temporary,
@@ -799,6 +809,12 @@ class Worker:
                         if json.loads(final_stamp)[:4] != json.loads(prepared)[:4]:
                             raise ValueError("File changed during replacement.")
                     self.finalize(job, row, final_stamp, metadata)
+                    # Cover files follow the verified save. Failing to write one
+                    # does not undo the tags.
+                    try:
+                        sidecars.write_covers(parent, images, metadata, info.st_mode)
+                    except OSError:
+                        LOGGER.warning("Cover file not written", exc_info=True)
                 finally:
                     with contextlib.suppress(FileNotFoundError):
                         os.unlink(temporary, dir_fd=parent)

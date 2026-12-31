@@ -1636,15 +1636,15 @@
       ['Genres','Genres from MusicBrainz'],
       ['Release preferences','Preferred countries, formats and types'],
       ['Matching','Thresholds, search and server'],
-      ['Cover art','Resolution and checks'],
-      ['File naming & moving','Scripts and allowed characters'],
+      ['Cover art','Embedding, cover files and resolution'],
+      ['File naming & moving','Scripts, moving and allowed characters'],
       ['Tags & formats','What happens to files on save'],
       ['Tagging scripts','Scripts and their order'],
       ['Library & indexing','Scanning and ignored files'],
       ['Jobs & recovery','Activity, reconcile and backup'],
       ['Interface','Theme and density']];
     // Picard's option groups shown on each preference page
-    const picardSections = {'Metadata':'metadata', 'Genres':'genres', 'Matching':'lookup',
+    const picardSections = {'Metadata':'metadata', 'Genres':'genres', 'Matching':'lookup', 'Cover art':'cover',
       'File naming & moving':'naming', 'Tags & formats':'tags', 'Library & indexing':'scanning'};
     let settingsData, settingsRoots = [], picardPages = [];
 

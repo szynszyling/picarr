@@ -24,7 +24,7 @@ from .store import dump
 DIR = os.O_DIRECTORY | os.O_NOFOLLOW
 
 
-def image_identity(metadata):
+def image_identity(metadata, images=None):
     return sorted(
         dump(
             [
@@ -33,7 +33,7 @@ def image_identity(metadata):
                 image.comment,
             ]
         )
-        for image in metadata.images
+        for image in (metadata.images if images is None else images)
     )
 
 
@@ -314,6 +314,7 @@ class Media:
                 os.fchown(target, -1, info.st_gid)
             handler, metadata = self.load(target, name)
             before, _ = self.snapshot(metadata)
+            original_images = list(metadata.images)
             for key, value in patch.items():
                 if value is None:
                     metadata.delete(key)
@@ -335,7 +336,25 @@ class Media:
                         data=content,
                     ),
                 )
+            intended = metadata.images.copy()
+            setting = config.get_config().setting
             expected_images = image_identity(metadata)
+            if not setting["save_images_to_tags"]:
+                # Embedded pictures stay as they were, apart from an explicit removal.
+                expected_images = image_identity(
+                    metadata,
+                    [
+                        image
+                        for image in original_images
+                        if artwork != "remove" or not image.is_front_image()
+                    ],
+                )
+            elif (
+                setting["embed_only_one_front_image"]
+                and artwork != "remove"
+                and (chosen := list(metadata.images.to_be_saved_to_tags()))
+            ):
+                expected_images = image_identity(metadata, chosen)
             working = f"/proc/self/fd/{target}"
             keep_vorbis_fields(handler, working, metadata, patch)
             handler._save(working, metadata)
@@ -372,6 +391,6 @@ class Media:
             if image_identity(verified) != expected_images:
                 raise ValueError("Format did not preserve the reviewed artwork.")
             os.fsync(target)
-            return stamp(os.fstat(target)), verified
+            return stamp(os.fstat(target)), verified, intended
         finally:
             os.close(target)

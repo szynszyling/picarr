@@ -2634,3 +2634,100 @@ main()
     assert rich["artist"] == ["Kenshi Yonezu"]
     assert rich["genre"] == ["Rock"]
     assert rich["composer"] == ["Writer"]
+
+
+def test_cover_files_and_moves_follow_picard_options(service):
+    service.scan()
+    listed = next(item for item in service.files() if item["path"].endswith(".flac"))
+    row = service.request("files/" + listed["id"])
+    service.request(
+        "settings/picard",
+        "POST",
+        {
+            "save_images_to_files": True,
+            "cover_image_filename": "%album% front",
+            "move_additional_files": True,
+            "move_additional_files_pattern": "*.png *.log",
+        },
+    )
+    for invalid in ("../cover", "a/b", "$rreplace(x,y,z)", " . "):
+        service.request(
+            "settings/picard", "POST", {"cover_image_filename": invalid}, status=400
+        )
+    folder = service.root / "Old"
+    folder.mkdir()
+    for name in ("日本語-test.flac", "日本語-test.mp3"):
+        (service.root / name).rename(folder / name)
+    (folder / "rip.log").write_text("log")
+    (folder / "keep.txt").write_text("text")
+    service.scan()
+    rows = {
+        item["path"]: item for item in service.files() if item["state"] == "available"
+    }
+    row = service.request("files/" + rows["Old/日本語-test.flac"]["id"])
+    service.edit(row, {"album": ["My/Album"]})
+    plan = service.request("changes/preview", "POST", {"files": [row["id"]]})
+    saved = service.job(
+        "changes/commit", {"plan": plan["plan"], "key": "cover-files-1"}
+    )
+    assert saved["progress"] == {"written": 1, "failed": 0}, saved
+    cover = folder / "My_Album front.png"
+    assert cover.read_bytes() == FLAC(folder / "日本語-test.flac").pictures[0].data
+
+    def move(path, script, key):
+        current = next(item for item in service.files() if item["path"] == path)
+        named = service.job(
+            "naming/preview", {"script": script, "move": True, "files": [current["id"]]}
+        )
+        assert named["state"] == "done", named
+        done = service.job(
+            "changes/commit", {"plan": named["progress"]["plan"], "key": key}
+        )
+        assert done["progress"] == {"written": 1, "failed": 0}, done
+
+    move("Old/日本語-test.flac", "New/one", "cover-move-1")
+    # Another audio file is still in the folder, so nothing else moves yet.
+    assert cover.exists() and (folder / "rip.log").exists()
+    move("Old/日本語-test.mp3", "New/two", "cover-move-2")
+    assert sorted(path.name for path in (service.root / "New").iterdir()) == [
+        "My_Album front.png",
+        "one.flac",
+        "rip.log",
+        "two.mp3",
+    ]
+    # The folder still holds a file the pattern does not match.
+    assert [path.name for path in folder.iterdir()] == ["keep.txt"]
+    (folder / "keep.txt").unlink()
+    move("New/one.flac", "Deeper/er/one", "cover-move-3")
+    move("New/two.mp3", "Deeper/er/two", "cover-move-4")
+    assert not (service.root / "New").exists()
+
+
+@pytest.mark.parametrize("embed", [True, False])
+def test_embedding_options_keep_saves_verified(service, embed):
+    service.scan()
+    listed = next(item for item in service.files() if item["path"].endswith(".flac"))
+    path = service.root / listed["path"]
+    audio = FLAC(path)
+    back = Picture()
+    back.data = audio.pictures[0].data + b"back"
+    back.type, back.mime, back.width, back.height = 4, "image/png", 1, 1
+    audio.add_picture(back)
+    audio.save()
+    original = [picture.data for picture in FLAC(path).pictures]
+    service.request(
+        "settings/picard",
+        "POST",
+        {"save_images_to_tags": embed, "embed_only_one_front_image": True},
+    )
+    service.scan()
+    row = service.request("files/" + listed["id"])
+    service.edit(row, {"title": ["Embedding"]})
+    plan = service.request("changes/preview", "POST", {"files": [row["id"]]})
+    saved = service.job(
+        "changes/commit", {"plan": plan["plan"], "key": f"embedding-{int(embed)}"}
+    )
+    assert saved["progress"] == {"written": 1, "failed": 0}, saved
+    pictures = [picture.data for picture in FLAC(path).pictures]
+    # Embedding only the front drops the back cover; not embedding changes none.
+    assert pictures == (original[:1] if embed else original)
