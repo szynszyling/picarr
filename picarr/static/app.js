@@ -2236,6 +2236,7 @@
         return dialogWrap('Status & Settings', `
           <div class="space-y-4 text-sm">
             <button ${listen("click", () => { state.prefScroll=0; state.modal='preferences'; render(); })} class="w-full p-3 rounded-xl bg-indigo-600 text-white font-semibold">Full preferences ›</button>
+            ${Desktop.wide.matches && !Desktop.active() ? `<button ${listen("click", () => Desktop.setLayout('auto'))} class="w-full p-3 rounded-xl bg-slate-100 dark:bg-slate-800 font-semibold">Use desktop layout</button>` : ''}
             <div>
               <div class="text-xs font-bold uppercase text-slate-500 mb-2">Theme</div>
               <div class="grid grid-cols-3 gap-2">
@@ -2695,6 +2696,10 @@
         cursors.ws = [''];
         state.libPage = state.wsPage = 1;
         pageKey = key;
+      }
+      if (Desktop.active() && ['library','workspace'].includes(state.view)) {
+        state.view = 'workspace';
+        return Desktop.refresh(version).catch(error => { if (version === refreshVersion) { render(); showToast(error.message); } });
       }
       try {
         const [workspaces, access, counts] = await Promise.all([api('workspaces'), api('access'),
@@ -3589,6 +3594,7 @@
     }
 
     function renderScreen() {
+      if (Desktop.active()) return Desktop.render();
       listeners = [];
       const app = document.getElementById('app');
       let body = '';
@@ -3648,11 +3654,11 @@
 
     applyTheme();
     state.connection = 'connecting';
-    render();
-    refresh();
+    Desktop.wide.addEventListener('change', () => Desktop.apply());
+    Desktop.apply();
   
     document.addEventListener('keydown', event => {
-      if (event.key === 'Escape' && state.modal === 'album-operation') {
+      if (event.key === 'Escape' && state.modal === 'album-operation' && !Desktop.active()) {
         event.preventDefault();
         closeModal().catch(error => showToast(error.message));
       }

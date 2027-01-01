@@ -36,6 +36,7 @@ PYTHONPATH=picard QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q tests
 .venv/bin/ruff check picarr tests
 .venv/bin/ruff format --check picarr tests
 node --check picarr/static/app.js
+node --check picarr/static/desktop.js
 ```
 
 - Tests must only write to temporary copies, and must not call real online services.

@@ -2,7 +2,7 @@
 
 # Picarr
 
-Tag your music library from your phone. Picarr is a self-hosted web app that runs on the server where your music lives, built on [MusicBrainz Picard](https://picard.musicbrainz.org/).
+Tag your music library from your phone or computer. Picarr is a self-hosted web app that runs on the server where your music lives, built on [MusicBrainz Picard](https://picard.musicbrainz.org/).
 
 Picarr is an independent project, not affiliated with or endorsed by MetaBrainz. The tagging itself is Picard's work: see [Credits](#credits-and-licence).
 
@@ -15,6 +15,10 @@ Picarr is an independent project, not affiliated with or endorsed by MetaBrainz.
 
 > [!IMPORTANT]
 > Picarr writes to your audio files. It shows every change for review first and verifies each write, but keep a backup of your music. To try it without any risk, mount your library read-only.
+
+On a computer it opens as a window laid out like Picard's:
+
+<img src="docs/screenshots/desktop.png" width="800" alt="Desktop window with a file browser, unmatched and matched albums, and a table of original and new tags">
 
 ## What it does
 
@@ -59,11 +63,24 @@ Open `http://<PICARR_HOST>:8080` and sign in as `picarr` with the password in `d
 
 ## Using it
 
+### On a phone
+
 1. In **Library**, select albums and press **Lookup**. Matches land in the **Workspace**.
 2. Open **Needs attention** for anything Picarr wasn't sure about, and check the proposed release.
 3. Press **Review** to see every tag before and after, then **Commit**.
 
 On an album, **More** holds the rest: play, identify by sound, scripts, cover art, rollback and moving files to the trash. Settings are behind the dot in the top corner, under **Full preferences**.
+
+### On a computer
+
+A browser window at least 1000 pixels wide shows the desktop layout.
+
+1. Double-click albums, artists or folders in the file browser on the left to add them. Dragging works too.
+2. Select albums under **Unmatched** and press **Lookup**, or drag them to **Albums**.
+3. The table at the bottom shows original and new values. Double-click a new value to change it.
+4. Press **Save** to review every change, then **Commit**.
+
+Right-click for more, and see **Help → Keyboard shortcuts** for Picard's keys. **View → Use phone layout** switches back.
 
 Files moved to the trash go into a `.picarr-trash` folder at the top of the library. Picarr never erases them; **Activity → Trash** restores them.
 

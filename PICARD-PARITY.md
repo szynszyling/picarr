@@ -1,8 +1,10 @@
 # Picard parity
 
 What MusicBrainz Picard does, and where Picarr stands. Picarr is a phone-first
-web app working on a server library, so parity means the same results, not the
-same windows.
+web app working on a server library, so parity means the same results first.
+On a wide screen it also has a window laid out like Picard's: menus, toolbar,
+file browser, unmatched and matched panes, tag table and cover box. It has no
+Cluster button, because files are already grouped into albums when indexed.
 
 **Done** works as in Picard. **Partial** works with the limit given. **To do** is
 planned. **Not planned** was decided against. **Needs account** depends on a MusicBrainz login, which Picarr does not

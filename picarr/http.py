@@ -562,6 +562,8 @@ class Handler(BaseHTTPRequestHandler):
                 "/",
                 "/app.js",
                 "/style.css",
+                "/desktop.js",
+                "/desktop.css",
                 "/icon.svg",
                 "/icon.png",
             }:
@@ -569,6 +571,8 @@ class Handler(BaseHTTPRequestHandler):
                     "/": ("index.html", "text/html"),
                     "/app.js": ("app.js", "text/javascript"),
                     "/style.css": ("style.css", "text/css"),
+                    "/desktop.js": ("desktop.js", "text/javascript"),
+                    "/desktop.css": ("desktop.css", "text/css"),
                     "/icon.svg": ("icon.svg", "image/svg+xml"),
                     "/icon.png": ("icon.png", "image/png"),
                 }[parts.path]
@@ -1010,7 +1014,7 @@ class Handler(BaseHTTPRequestHandler):
                     order = f"{DISC},{TRACK},files.path,files.id"
                 sql = (
                     f"""SELECT files.id,title,artist,album,art,path,group_id,local_only,files.state,roots.state AS root_state,
-                                 {DISC} AS disc,{TRACK} AS track,
+                                 {DISC} AS disc,{TRACK} AS track,files.duration,
                                  files.matched, (patch IS NOT NULL OR art_patch IS NOT NULL) AS dirty FROM files JOIN roots ON roots.id=files.root
                                  WHERE """
                     + boundary

@@ -24,7 +24,7 @@ jobs:
       - run: pip install pytest==9.2.0 ruff==0.17.8
       - run: ruff check picarr tests
       - run: ruff format --check picarr tests
-      - run: node --check picarr/static/app.js
+      - run: node --check picarr/static/app.js && node --check picarr/static/desktop.js
       - run: python -m pytest -q tests
         env:
           PYTHONPATH: picard

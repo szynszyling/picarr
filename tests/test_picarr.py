@@ -898,8 +898,14 @@ def test_artist_browse_and_add_album_to_workspace(service):
     )
 
 
-def test_app_icons_are_served(service):
-    for name, kind in (("icon.svg", "image/svg+xml"), ("icon.png", "image/png")):
+def test_app_icons_and_desktop_window_are_served(service):
+    for name, kind in (
+        ("icon.svg", "image/svg+xml"),
+        ("icon.png", "image/png"),
+        ("desktop.js", "text/javascript"),
+        ("desktop.css", "text/css"),
+        ("picard-icons/track-audio.png", "image/png"),
+    ):
         with urlopen(f"http://127.0.0.1:{service.port}/{name}", timeout=3) as response:
             assert response.headers.get_content_type() == kind
             assert response.read()
@@ -923,6 +929,7 @@ def test_album_lists_in_track_order_and_counts_workspace_drafts(service):
     rows = service.request(f"library/files?album={album}&all=1")["items"]
     assert [row["title"] for row in rows] == ["Charlie", "Bravo", "Alpha"]
     assert [(row["disc"], row["track"]) for row in rows] == [(1, 2), (1, 10), (2, 1)]
+    assert all(row["duration"] > 0 for row in rows)  # the desktop Length column
 
     service.edit(service.request(f"files/{rows[0]['id']}"), {"title": ["Draft"]})
     assert service.request("library/counts?workspace=default")["drafts"] == 0
