@@ -68,8 +68,8 @@ The tests copy upstream fixtures into temporary roots. MusicBrainz tests use a l
 
 ## Album-first workflow
 
-1. In **Library → Albums**, select albums individually or use **Select all albums**. **Lookup** adds them to the active workspace and queues a batch.
-2. **Workspace** opens in Albums. **Needs attention** lists exceptions. Expand an album for individual files, or open **Review match** for the selected release and its track evidence. **Other versions** exposes considered editions and an explicit manual fallback.
+1. In **Library → Albums**, select albums individually or use **Select all**. **Lookup** adds them to the active workspace and queues a batch.
+2. **Workspace** opens in Albums. **Needs attention** lists exceptions. Below the albums with differing tags, **Not matched yet** and **No differences** hold the rest, so every album in the workspace stays visible. Expand an album for individual files, or open **Review match** for the selected release and its track evidence. **Other versions** exposes considered editions and an explicit manual fallback.
 3. **Review selected** shows ready matches, existing drafts, and exceptions. **Accept ready albums and review writes** stages the selected compatible proposals. Commit applies the reviewed file changes. Local-only albums can instead use **Edit album** and **Album actions**.
 4. **Album actions** supports metadata refresh, AcoustID, tagging and naming previews, artist normalisation, and cover retrieval or upload. Filename moves use a separate reviewed plan after pending tags are committed. **Review rollback** previews reversible changes from the latest applicable write.
 

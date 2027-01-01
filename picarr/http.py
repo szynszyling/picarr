@@ -80,6 +80,10 @@ SEARCH = (
 )
 
 
+# Disc and track numbers, from the indexed tags; "4/12" counts as 4
+DISC = "CAST(json_extract(files.tags,'$.discnumber[0]') AS INTEGER)"
+TRACK = "CAST(json_extract(files.tags,'$.tracknumber[0]') AS INTEGER)"
+
 # Compare the current indexed tags with the saved proposal, even after a commit.
 ALBUM_LOOKUP_ENABLED = """
     NOT EXISTS (SELECT 1 FROM album_policy WHERE album=albums.id AND local_only=1)
@@ -821,10 +825,17 @@ class Handler(BaseHTTPRequestHandler):
                     )
                 ]
             if route == ["library", "counts"]:
+                drafts = db.execute(
+                    "SELECT COUNT(*) FROM files WHERE state!='missing' "
+                    "AND (patch IS NOT NULL OR art_patch IS NOT NULL) "
+                    "AND group_id IN (SELECT album FROM album_workspace WHERE workspace=?)",
+                    (query.get("workspace", [""])[0],),
+                ).fetchone()[0]
                 return {
                     "tracks": db.execute(
                         "SELECT COUNT(*) FROM files WHERE state!='missing'"
-                    ).fetchone()[0]
+                    ).fetchone()[0],
+                    "drafts": drafts,
                 }
             if route == ["library", "albums"]:
                 sort = query.get("sort", ["title"])[0]
@@ -990,8 +1001,12 @@ class Handler(BaseHTTPRequestHandler):
                     if expression
                     else (cursor,)
                 )
+                # A whole album or folder reads in disc and track order, like its sleeve
+                if (album or folder) and query.get("all") == ["1"]:
+                    order = f"{DISC},{TRACK},files.path,files.id"
                 sql = (
-                    """SELECT files.id,title,artist,album,art,path,group_id,local_only,files.state,roots.state AS root_state,
+                    f"""SELECT files.id,title,artist,album,art,path,group_id,local_only,files.state,roots.state AS root_state,
+                                 {DISC} AS disc,{TRACK} AS track,
                                  files.matched, (patch IS NOT NULL OR art_patch IS NOT NULL) AS dirty FROM files JOIN roots ON roots.id=files.root
                                  WHERE """
                     + boundary

@@ -195,7 +195,7 @@
     }
 
     function getDraftCount() {
-      return state.tracks.filter(t => t.status === 'draft' || t.draftChanges).length;
+      return state.draftCount || 0;
     }
 
     // Small wrapper so badges can be sized in one place
@@ -257,6 +257,14 @@
       `;
     }
 
+    function openTab(view) {
+      if (state.view !== view || state.modal) return navigate(view);
+      // Tapping Library again always goes to the library itself
+      if (view === 'library' && state.libScope) { delete state.libScope.from; return leaveScope(); }
+      screenLists().forEach(list => list.scrollTo({top:0, behavior:'smooth'}));
+      return refresh();
+    }
+
     function renderBottomNav() {
       const wsDrafts = getDraftCount();
       const hasRunning = state.jobs.some(j => j.state === 'running');
@@ -271,7 +279,7 @@
           ${items.map(item => {
             const active = state.view === item.id;
             return `
-              <button ${listen("click", async function(event) { await navigate(item.id) })} class="relative flex flex-col items-center justify-center gap-0.5 py-2 rounded-xl transition touch-target ${active ? 'text-indigo-600 dark:text-indigo-400 bg-indigo-50/70 dark:bg-indigo-950/40' : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'}">
+              <button ${listen("click", async function(event) { await openTab(item.id) })} class="relative flex flex-col items-center justify-center gap-0.5 py-2 rounded-xl transition touch-target ${active ? 'text-indigo-600 dark:text-indigo-400 bg-indigo-50/70 dark:bg-indigo-950/40' : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'}">
                 <div class="relative">
                   ${item.icon}
                   ${item.badge ? `<span class="absolute -top-1.5 -right-2.5 min-w-[18px] h-[18px] px-1 rounded-full bg-amber-500 text-white text-[10px] font-bold flex items-center justify-center">${item.badge}</span>` : ''}
@@ -305,7 +313,7 @@
         if (!groups.has(artist)) groups.set(artist, []);
         groups.get(artist).push([album, {cover, count:n, id, drafts, matchDraft, accepted, musicbrainz_diff}]);
       };
-      liveAlbums.forEach(a => add(a.artist, a.title, a.art ? [a.art] : null, a.count, a.id, a.drafts, a.match_draft, a.match_accepted, a.musicbrainz_diff));
+      liveAlbums.forEach(a => add(a.artist || 'Unknown artist', a.title || 'Unknown album', a.art ? [a.art] : null, a.count, a.id, a.drafts, a.match_draft, a.match_accepted, a.musicbrainz_diff));
       return [...groups].sort((a, b) => a[0].localeCompare(b[0]));
     }
     function renderAlbumsByArtist() {
@@ -314,17 +322,10 @@
       return `
         <div class="flex items-center justify-between text-xs text-slate-500">
           <span>${plural(groups.length,'artist')}, ${plural(total,'album')}</span>
-          <button ${listen("click", function(event) { toggleAllArtists() })} class="px-2 font-semibold text-indigo-600 dark:text-indigo-400">Expand or collapse all</button>
-        </div>
-        <div class="flex flex-wrap gap-2">
-          ${albumButton('Select all albums', () => {
-            liveAlbums.forEach(album=>libraryAlbumSelection.add(album.id)); updateLibraryResults();
-          })}
-          ${libraryAlbumSelection.size ? `
-            ${albumButton('Lookup ('+libraryAlbumSelection.size+')',lookupSelectedLibraryAlbums,true)}
-            ${albumButton('Add to workspace',addSelectedAlbums)}
-            ${albumButton('Clear album selection',() => {libraryAlbumSelection.clear();updateLibraryResults();})}
-          ` : ''}
+          <span class="flex gap-3">
+            <button type="button" ${listen("click", () => { liveAlbums.forEach(album=>libraryAlbumSelection.add(album.id)); render(); })} class="font-semibold text-indigo-600 dark:text-indigo-400">Select all</button>
+            <button type="button" ${listen("click", function(event) { toggleAllArtists() })} class="font-semibold text-indigo-600 dark:text-indigo-400">Expand or collapse all</button>
+          </span>
         </div>
         <div id="album-list" class="-mx-4 divide-y divide-slate-200 dark:divide-slate-800">
           ${groups.map(([artist, albums]) => `
@@ -348,7 +349,7 @@
                 </button>
                 <label class="shrink-0 p-3"><input type="checkbox" aria-label="Select album ${esc(name)}" ${libraryAlbumSelection.has(a.id)?'checked':''} ${listen("change",function() {
                   if(this.checked) libraryAlbumSelection.add(a.id); else libraryAlbumSelection.delete(a.id);
-                  updateLibraryResults();
+                  render();
                 })}></label>
                 </div>`).join('')}
             </details>`).join('')}
@@ -364,12 +365,15 @@
         byArtist.get(artist).push(track);
       }
       const groups = [...byArtist].sort(([a],[b]) => a.localeCompare(b));
-      const searching = Boolean(state.libSearch.trim()) || inOpenAlbum();
-      // An album by one artist is just its track list
-      if (inOpenAlbum() && groups.length === 1) return `
+      const searching = Boolean(state.libSearch.trim());
+      // An album or folder is one list, in disc and track order, like its sleeve
+      if (['album','folder'].includes(state.libScope?.type)) {
+        const numbered = numbering(tracks);
+        return `
         <div id="track-list" class="-mx-4 divide-y divide-slate-200 dark:divide-slate-800">
-          ${groups[0][1].map(t => trackRow(t, state.libSelected.has(t.id), 'toggleLibSelect')).join('')}
+          ${tracks.map(t => trackRow(t, state.libSelected.has(t.id), 'toggleLibSelect', numbered)).join('')}
         </div>`;
+      }
       return `
         <div class="flex items-center justify-between text-xs text-slate-500">
           <span>${plural(groups.length,'artist')}, ${plural(tracks.length,'track')}</span>
@@ -391,7 +395,9 @@
     }
     function openAlbum(el) {
       
-      state.libScope = { type: 'album', name: el.dataset.album, id: el.dataset.albumId, count: Number(el.dataset.albumCount), query: state.libSearch, filter: state.libFilter };
+      const id = el.dataset.albumId;
+      state.libScope = { type: 'album', name: el.dataset.album, id, artist: liveAlbums.find(album => album.id === id)?.artist,
+        count: Number(el.dataset.albumCount), mode: 'albums', query: state.libSearch, filter: state.libFilter, visit: Date.now() };
       state.libSearch = ''; state.libFilter = 'all'; state.libSelected.clear(); refresh();
     }
     function toggleAllArtists(list = '#album-list') {
@@ -399,21 +405,34 @@
       const all = [...document.querySelectorAll(list + ' details')], open = all.some(d => !d.open);
       all.forEach(d => { d.open = open; remembered[open ? 'add' : 'delete'](d.dataset.artist); });
     }
-    function trackRow(t, checked, toggle, extra) {
-      const c = t.cover ? makeCover(t.cover[0], t.cover[1], t.cover[2], 'w-[40px] h-[40px]') : makeCover(null, '', '', 'w-[40px] h-[40px]');
+    // Rows of one album or folder lead with their track number; others with their cover
+    const numbering = tracks => ({discs: tracks.some(track => track.disc > 1)});
+    function trackRow(t, checked, toggle, numbered) {
+      const size = state.compact ? 'w-[40px] h-[40px]' : 'w-[52px] h-[52px]';
+      const c = numbered && t.number
+        ? `<span class="track-number ${size}">${numbered.discs ? (t.disc || 1) + '.' + String(t.number).padStart(2,'0') : t.number}</span>`
+        : makeCover(t.cover?.[0], '', '', size);
       return `
         <div data-row ${toggle==='toggleWsSelect' ? `data-ws-track="${esc(t.id)}"` : ''} class="flex items-center ${state.compact?'h-[40px]':'h-[52px]'} overflow-hidden ${checked ? 'bg-indigo-100 dark:bg-indigo-900' : 'bg-slate-50 dark:bg-slate-950'}">
           ${c}
           <div class="flex-1 min-w-0 px-2">
             <div class="text-xs font-semibold truncate !leading-4">${esc(t.title)}</div>
             <div class="flex items-center gap-1 overflow-hidden whitespace-nowrap">
-              <span class="min-w-0 truncate text-xs text-slate-500 dark:text-slate-400">${esc(t.artist)}${extra ? ', ' + esc(extra) : ''}</span>
+              <span class="min-w-0 truncate text-xs text-slate-500 dark:text-slate-400">${esc(t.artist)}</span>
               <span class="shrink-0 flex items-center gap-1">${statusBadge(t.status, t.hasConflict)}${t.matched ? '' : '<span class="text-[11px] text-slate-500">Unmatched</span>'}</span>
             </div>
           </div>
-          <label class="w-9 self-stretch flex items-center justify-center shrink-0"><input type="checkbox" ${checked ? 'checked' : ''} ${listen("change", function(event) { (toggle === 'toggleLibSelect' ? toggleLibSelect : toggleWsSelect)(t.id) })} class="accent-indigo-600" aria-label="Select ${esc(t.title)}" /></label>
+          ${toggle ? `<label class="w-9 self-stretch flex items-center justify-center shrink-0"><input type="checkbox" ${checked ? 'checked' : ''} ${listen("change", function(event) { (toggle === 'toggleLibSelect' ? toggleLibSelect : toggleWsSelect)(t.id) })} class="accent-indigo-600" aria-label="Select ${esc(t.title)}" /></label>` : ''}
           <button ${listen("click", async function(event) { await openTrackEditor(t.id) })} class="w-10 self-stretch flex items-center justify-center shrink-0 border-l border-slate-200 dark:border-slate-800" aria-label="Edit ${esc(t.title)}">${icons.edit}</button>
         </div>`;
+    }
+
+    function listRow(attributes, lead, title, detail) {
+      return `<button type="button" ${attributes} class="list-row">
+        <span class="list-lead">${lead}</span>
+        <span class="flex-1 min-w-0"><span class="block text-sm font-semibold truncate">${esc(title)}</span><span class="block text-xs text-slate-500 truncate">${esc(detail)}</span></span>
+        <span class="text-slate-400">${icons.chevronRight}</span>
+      </button>`;
     }
 
     function renderLibraryResults() {
@@ -434,19 +453,11 @@
                 <p class="text-xs text-slate-500">Try clearing filters or searching a different title.</p>
                 <button ${listen("click", async function(event) { state.libDemoState='normal'; state.libSearch=''; state.libFilter='all'; await refresh() })} class="mt-2 px-4 py-2 rounded-xl bg-slate-200 dark:bg-slate-800 text-xs font-semibold">Clear filters</button>
               </div>
-            ` : state.libMode === 'albums' && !state.libScope ? renderAlbumsByArtist() : state.libMode === 'folders' && !state.libScope ? `<div class="pref-group">${folders.map(f=>`<div class="pref-item">
-              <button data-folder="${esc(f.folder)}" ${listen("click", async function(event) { await openFolder(this.dataset.folder) })} class="pref-row w-full text-left">
-                <span class="pref-label">${esc(f.folder || 'Root folder')}<small>${plural(f.count,'track')}</small></span><span aria-hidden="true">›</span>
-              </button></div>`).join('')}</div>` : state.libMode === 'artists' && !state.libScope ? artists.map(a => `
-              <div data-row class="flex items-center gap-3 p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/60">
-                <div class="w-10 h-10 rounded-full bg-indigo-100 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-300 font-bold text-sm flex items-center justify-center shrink-0">${esc(a.name[0])}</div>
-                <div class="flex-1 min-w-0">
-                  <div class="text-sm font-semibold truncate">${esc(a.name)}</div>
-                  <div class="text-xs text-slate-500 dark:text-slate-400">${a.count} indexed track${a.count===1?'':'s'}</div>
-                </div>
-                <button ${listen("click", async function(event) { await openArtist(a) })} class="px-3 py-2 rounded-xl bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-xs font-semibold shrink-0 touch-target">Open</button>
-              </div>
-            `).join('') : renderTracksByArtist(tracks)}
+            ` : state.libMode === 'albums' && !state.libScope ? renderAlbumsByArtist() : state.libMode === 'folders' && !state.libScope ? `<div class="-mx-4 divide-y divide-slate-200 dark:divide-slate-800">${folders.map(f=>
+              listRow(`data-folder="${esc(f.folder)}" ${listen("click", async function(event) { await openFolder(this.dataset.folder) })}`,
+                icons.folder, f.folder || 'Root folder', plural(f.count,'track'))).join('')}</div>` : state.libMode === 'artists' && !state.libScope ? `<div class="-mx-4 divide-y divide-slate-200 dark:divide-slate-800">${artists.map(a =>
+              listRow(`${listen("click", async function(event) { await openArtist(a) })}`,
+                `<span class="list-initial">${esc((a.name || '?')[0])}</span>`, a.name || 'Unknown artist', plural(a.count,'track'))).join('')}</div>` : renderTracksByArtist(tracks)}
 
             ${next.lib || state.libPage > 1 ? `
             <div class="pt-3 flex items-center justify-between gap-2 text-xs">
@@ -457,6 +468,45 @@
             ` : ''}
             <div class="flex justify-between text-xs text-slate-500"><span>${plural(libraryTrackCount,'indexed track')}</span><button ${listen("click", toggleDensity)} class="text-indigo-400">${state.compact?'Comfortable rows':'Compact rows'}</button></div>
       `;
+    }
+
+    function renderLibrarySelection() {
+      const albums = state.libMode === 'albums' && !state.libScope;
+      const count = albums ? libraryAlbumSelection.size : state.libSelected.size;
+      if (!count) return '';
+      return `<div class="selection-bar">
+        <div class="flex items-center gap-2 text-xs">
+          <strong class="flex-1">${plural(count, albums ? 'album' : 'track')} selected</strong>
+          ${albumButton('Select all', () => {
+            if (albums) liveAlbums.forEach(album => libraryAlbumSelection.add(album.id));
+            else state.tracks.forEach(t => state.libSelected.add(t.id));
+            render();
+          })}
+          ${albumButton('Clear', () => { (albums ? libraryAlbumSelection : state.libSelected).clear(); render(); })}
+        </div>
+        <div class="workspace-toolbar two" role="group" aria-label="Selection actions">
+          ${albums ? workspaceTool('Lookup','picard-auto-tag', lookupSelectedLibraryAlbums, true) + workspaceTool('Add to workspace','folder', addSelectedAlbums)
+            : workspaceTool('Add to ' + activeWorkspace().name,'folder', addSelectedToWorkspace, true)}
+        </div>
+      </div>`;
+    }
+
+    function scopeDetail() {
+      const scope = state.libScope, tracks = plural(state.tracks.length, 'track');
+      if (scope.type === 'album') return [scope.artist, tracks].filter(Boolean).join(' · ');
+      return tracks + (scope.type === 'artist' ? ' by this artist' : ' in this folder');
+    }
+
+    // Back from an album, artist or folder to wherever it was opened
+    async function leaveScope() {
+      const scope = state.libScope;
+      state.libScope = null;
+      state.libSelected.clear();
+      state.libSearch = scope.query || '';
+      state.libFilter = scope.filter || 'all';
+      if (scope.from === 'workspace') state.view = 'workspace';
+      else state.libMode = scope.mode || 'albums';
+      await refresh();
     }
 
     function updateLibraryResults() {
@@ -485,13 +535,10 @@
           </div>`;
       }
 
-      const wsName = activeWorkspace().name;
-      const selCount = state.libSelected.size;
-
       return `
         <div class="flex-1 flex flex-col min-h-0 relative">
           <!-- Sticky Controls -->
-          <div class="px-4 pt-3 pb-2 space-y-2.5 bg-white dark:bg-slate-900 border-b border-slate-100 dark:border-slate-800/80 shrink-0">
+          ${state.libScope?.type === 'album' ? '' : `<div class="px-4 pt-3 pb-2 space-y-2.5 bg-white dark:bg-slate-900 border-b border-slate-100 dark:border-slate-800/80 shrink-0">
             <!-- Search & Sort -->
             <form ${listen("submit", async function(event) { event.preventDefault(); if (!libraryComposing) await refresh(true); })} class="flex items-center gap-2">
               <div class="relative flex-1">
@@ -499,7 +546,7 @@
                   ${listen("compositionstart", beginLibraryComposition)}
                   ${listen("compositionend", function() { libraryComposing = false; searchLibrary(this.value); })}
                   ${listen("input", function(event) { if (!event.isComposing && !libraryComposing) searchLibrary(this.value); })}
-                  placeholder="Search library, 日本語…" class="w-full pl-9 pr-8 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm focus:bg-white dark:focus:bg-slate-900 border border-transparent focus:border-indigo-500 transition" />
+                  placeholder="${state.libScope ? 'Search in this ' + state.libScope.type + '…' : 'Search library, 日本語…'}" class="w-full pl-9 pr-8 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm focus:bg-white dark:focus:bg-slate-900 border border-transparent focus:border-indigo-500 transition" />
                 <span class="absolute left-3 inset-y-0 flex items-center text-slate-400">${icons.search}</span>
                 <button id="library-clear-search" type="button" aria-label="Clear search" ${state.libSearch ? '' : 'hidden'}
                   ${listen("pointerdown", event => event.preventDefault())}
@@ -512,14 +559,10 @@
                     await refresh(true);
                   })} class="text-slate-400 hover:text-slate-600">${icons.x}</button>
               </div>
-              <select ${state.libMode==='albums'?'hidden':''} ${listen("change", async function(event) { state.libSort=this.value; await refresh() })} aria-label="Album sort" class="px-2.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 border border-transparent">
-                <option value="title" ${state.libSort==='title'?'selected':''}>Sort: Title</option>
-                <option value="artist" ${state.libSort==='artist'?'selected':''}>Sort: Artist</option>
-              </select>
             </form>
 
             <!-- Browse Mode Segmented Control -->
-            <div class="grid grid-cols-4 p-1 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold">
+            <div ${state.libScope ? 'hidden' : ''} class="grid grid-cols-4 p-1 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold">
               ${['albums', 'artists', 'tracks', 'folders'].map(m => `
                 <button aria-pressed="${state.libMode===m}" ${listen("click", async function(event) { state.libMode=m; state.libScope=null; if(m!=='tracks' || state.libFilter==='accepted') state.libFilter='all'; await refresh() })} class="py-2 rounded-lg capitalize transition ${state.libMode===m ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm' : 'text-slate-500 dark:text-slate-400'}">${m}</button>
               `).join('')}
@@ -538,7 +581,7 @@
                 <button ${listen("click", async function(event) { state.libFilter=id; if(id!=='all' && state.libMode!=='albums') state.libMode='tracks'; await refresh() })} class="shrink-0 px-3 py-1.5 rounded-full text-xs font-medium border transition ${state.libFilter===id ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'}">${label}</button>
               `).join('')}
             </div>
-          </div>
+          </div>`}
 
           ${libraryHealth.some(([key])=>key===state.libFilter) ? `
             <div class="px-4 py-2 text-xs bg-indigo-50 dark:bg-indigo-950">
@@ -549,10 +592,10 @@
             <div class="px-4 py-2.5 bg-indigo-50 dark:bg-indigo-950/50 border-b border-indigo-200/70 dark:border-indigo-900 shrink-0 animate-fade-in">
               <div class="flex items-center justify-between gap-2">
                 <div class="flex items-center gap-2 min-w-0">
-                  <button ${listen("click", async function(event) { state.libSearch=state.libScope?.query || ''; state.libFilter=state.libScope?.filter || 'all'; state.libScope=null; state.libMode='albums'; state.libSelected.clear(); await refresh() })} class="p-1.5 -ml-1.5 rounded-lg hover:bg-indigo-100 dark:hover:bg-indigo-900 text-indigo-700 dark:text-indigo-300" aria-label="Back to parent view">${icons.arrowLeft}</button>
+                  <button id="scope-back" ${listen("click", leaveScope)} class="p-1.5 -ml-1.5 rounded-lg hover:bg-indigo-100 dark:hover:bg-indigo-900 text-indigo-700 dark:text-indigo-300" aria-label="Back to parent view">${icons.arrowLeft}</button>
                   <div class="min-w-0">
                     <div class="text-xs font-semibold text-indigo-900 dark:text-indigo-100 truncate">${musicBrainzDifferenceStar(workspaceAlbums.find(album=>album.id===state.libScope.id) || {})}${esc(state.libScope.name)}</div>
-                    <div class="text-[11px] text-indigo-700/80 dark:text-indigo-300/80">${state.libScope.type==='album' ? 'All tracks in this release' : 'Tracks by this artist'}</div>
+                    <div class="text-[11px] text-indigo-700/80 dark:text-indigo-300/80 truncate">${esc(scopeDetail())}</div>
                   </div>
                 </div>
                 ${state.libScope.type!=='album' ? `<button ${listen("click", async function(event) { state.libScope=null; state.libMode='tracks'; await refresh() })} class="shrink-0 px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-indigo-200 dark:border-indigo-800 text-xs font-semibold text-indigo-700 dark:text-indigo-300 shadow-sm">Browse all tracks</button>` : ''}
@@ -562,23 +605,11 @@
           ` : ''}
 
           <!-- Scrollable List Body -->
-          <div id="library-results" class="flex-1 overflow-y-auto px-4 py-3 space-y-2 pb-28">
+          <div id="library-results" class="flex-1 min-h-0 overflow-y-auto px-4 py-3 space-y-2">
             ${renderLibraryResults()}
           </div>
 
-          <!-- Sticky Track Selection Bar -->
-          ${selCount > 0 ? `
-            <div class="absolute bottom-3 left-3 right-3 p-3 rounded-2xl bg-slate-900 dark:bg-indigo-950 text-white shadow-xl border border-slate-700/80 dark:border-indigo-700/60 flex items-center justify-between gap-2 animate-slide-up z-10">
-              <div class="min-w-0">
-                <div class="text-xs font-bold">${selCount} selected (this page)</div>
-                <div class="text-[10px] text-slate-300 truncate">Dest: ${esc(wsName)}</div>
-              </div>
-              <div class="flex items-center gap-1.5 shrink-0">
-                <button ${listen("click", function(event) { selectLibPage() })} class="px-2.5 py-2 rounded-xl bg-slate-800 dark:bg-indigo-900 text-xs font-semibold">Select page</button>
-                <button ${listen("click", async function(event) { await addSelectedToWorkspace() })} class="px-3 py-2 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-semibold">Add to workspace</button>
-              </div>
-            </div>
-          ` : ''}
+          ${renderLibrarySelection()}
         </div>
       `;
     }
@@ -591,7 +622,7 @@
     const workspaceAlbumFiles = new Map();
     let workspaceAlbums = [];
     let workspaceTracksMode = false;
-    let workspaceAlbumFilter = 'differing';
+    let workspaceAlbumFilter = 'differing', showSettled = false;
     let reviewedAlbum, albumOperation, albumPreferences = {}, albumScriptPresets = [];
 
     function albumEndpoint(action) {
@@ -676,8 +707,11 @@
       state.libMode = 'albums';
       state.libSearch = '';
       state.libFilter = 'all';
-      state.libScope = {type:'album',id:album.id,name:album.title,count:album.count};
-      await navigate('library');
+      state.libScope = {type:'album',id:album.id,name:album.title,artist:album.artist,count:album.count,from:state.view,visit:Date.now()};
+      // Keep the address of the screen this was opened from, so Back returns there
+      state.view = 'library';
+      state.modal = null;
+      await refresh();
     }
 
     async function openAlbumProposal(id) {
@@ -764,21 +798,55 @@
         attention: workspaceAlbums.filter(album => album.state === 'attention' && !album.local_only),
         local: workspaceAlbums.filter(album => album.local_only),
       };
-      const visible = lists[workspaceAlbumFilter];
+      // Albums with nothing to compare yet would otherwise be in no tab at all
+      const listed = new Set(Object.values(lists).flat());
+      const others = workspaceAlbumFilter === 'differing' ? workspaceAlbums.filter(album => !listed.has(album)) : [];
+      const pending = others.filter(album => !['ready','accepted'].includes(album.state));
+      const settled = others.filter(album => ['ready','accepted'].includes(album.state));
+      const visible = [...lists[workspaceAlbumFilter], ...pending, ...settled];
       const selectedAlbums = visible.filter(album => album.selected);
       const selected = selectedAlbums.map(album => album.id);
       const lookupEnabled = selectedAlbums.filter(album => !album.local_only).map(album => album.id);
       const locallyManaged = selectedAlbums.filter(album => album.local_only).map(album => album.id);
-      const emptyMessage = {
+      const emptyMessage = workspaceAlbums.length ? {
         differing: 'No albums have differing tags',
         attention: 'No albums need attention',
         local: 'No locally managed albums in this workspace',
-      }[workspaceAlbumFilter];
+      }[workspaceAlbumFilter] : 'No albums in this workspace yet';
       const tabs = [
-        ['differing', 'Differing tags'],
+        ['differing', 'Differing tags ('+lists.differing.length+')'],
         ['attention', 'Needs attention ('+lists.attention.length+')'],
-        ['local', 'Locally managed'],
+        ['local', 'Locally managed ('+lists.local.length+')'],
       ];
+      const card = album => {
+        const files = workspaceAlbumFiles.get(album.id) || [], numbered = numbering(files);
+        return `
+              <section class="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800">
+                <div class="flex items-center gap-2 p-2">
+                  ${makeCover(album.art,'','','w-10 h-10')}
+                  <button ${listen("click", async () => toggleWorkspaceAlbum(album.id))} aria-expanded="${expandedWorkspaceAlbums.has(album.id)}" class="flex-1 min-w-0 text-left">
+                    <div class="text-sm font-bold truncate">${musicBrainzDifferenceStar(album)}${esc(album.title || 'Unknown album')}</div>
+                    <div class="text-[11px] text-slate-500 truncate">${esc(album.artist || 'Unknown artist')} · ${plural(album.count,'track')} · ${albumStatus(album)}</div>
+                    ${album.unsaved ? `<div class="text-[11px] font-semibold text-rose-500">${album.unsaved} not saved · see Activity</div>` : ''}
+                  </button>
+                  <label class="self-stretch flex items-center px-2"><input type="checkbox" aria-label="Select album ${esc(album.title)}" ${album.selected?'checked':''} ${listen("change", async function() { await selectWorkspaceAlbums([album.id],this.checked); })}></label>
+                </div>
+                ${expandedWorkspaceAlbums.has(album.id) ? `
+                  <div class="workspace-toolbar px-2 pb-2" role="group" aria-label="Album actions for ${esc(album.title)}">
+                    ${workspaceTool('Edit album','picard-edit-tags', () => openManagedAlbum(album))}
+                    ${album.local_only ? workspaceTool('Run scripts','picard-auto-tag', () => openAlbumOperation([album.id],'scripts'))
+                      : ['attention','ready','accepted'].includes(album.state)
+                        ? workspaceTool(album.state==='attention'?'Resolve match':'Review match','media-optical', () => openAlbumProposal(album.id))
+                        : workspaceTool('Lookup','picard-auto-tag', () => lookupAlbums([album.id]))}
+                    ${album.drafts ? workspaceTool('Review changes','document-save', () => reviewAlbums([album.id])) : ''}
+                    ${workspaceTool(album.local_only?'Enable lookup':'Manage locally',
+                      album.local_only?'picard-auto-tag':'folder', () => setAlbumLocalManagement([album.id],!album.local_only))}
+                  </div>
+                  ${files.map(file=>trackRow(file, false, null, numbered)).join('')}
+                ` : ''}
+              </section>`;
+      };
+      const heading = (label, albums) => `<h3 class="pref-heading">${label} · ${albums.length}</h3>`;
 
       return `
         <div class="flex-1 flex flex-col min-h-0">
@@ -797,35 +865,16 @@
             </div>
           </div>
           <div class="flex-1 min-h-0 overflow-y-auto px-4 py-3 space-y-2">
-            ${visible.length ? visible.map(album=>`
-              <section class="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800">
-                <div class="flex items-center gap-2 p-2">
-                  ${makeCover(album.art,'','','w-10 h-10')}
-                  <button ${listen("click", async () => toggleWorkspaceAlbum(album.id))} aria-expanded="${expandedWorkspaceAlbums.has(album.id)}" class="flex-1 min-w-0 text-left">
-                    <div class="text-sm font-bold truncate">${musicBrainzDifferenceStar(album)}${esc(album.title)}</div>
-                    <div class="text-[11px] text-slate-500 truncate">${esc(album.artist)} · ${album.count} tracks · ${albumStatus(album)}</div>
-                    ${album.unsaved ? `<div class="text-[11px] font-semibold text-rose-500">${album.unsaved} not saved · see Activity</div>` : ''}
-                  </button>
-                  <input type="checkbox" aria-label="Select album ${esc(album.title)}" ${album.selected?'checked':''} ${listen("change", async function() { await selectWorkspaceAlbums([album.id],this.checked); })}>
-                </div>
-                ${expandedWorkspaceAlbums.has(album.id) ? `
-                  <div class="workspace-toolbar px-2 pb-2" role="group" aria-label="Album actions for ${esc(album.title)}">
-                    ${workspaceTool('Edit album','picard-edit-tags', () => openManagedAlbum(album))}
-                    ${album.local_only ? workspaceTool('Run scripts','picard-auto-tag', () => openAlbumOperation([album.id],'scripts'))
-                      : ['attention','ready','accepted'].includes(album.state)
-                        ? workspaceTool(album.state==='attention'?'Resolve match':'Review match','media-optical', () => openAlbumProposal(album.id))
-                        : workspaceTool('Lookup','picard-auto-tag', () => lookupAlbums([album.id]))}
-                    ${album.drafts ? workspaceTool('Review changes','document-save', () => reviewAlbums([album.id])) : ''}
-                    ${workspaceTool(album.local_only?'Enable lookup':'Manage locally',
-                      album.local_only?'picard-auto-tag':'folder', () => setAlbumLocalManagement([album.id],!album.local_only))}
-                  </div>
-                  ${(workspaceAlbumFiles.get(album.id) || []).map(file=>trackRow(file, state.libSelected.has(file.id), 'toggleLibSelect')).join('')}
-                ` : ''}
-              </section>`).join('') : `
-                <div class="py-12 text-center space-y-2">
+            ${lists[workspaceAlbumFilter].length ? lists[workspaceAlbumFilter].map(card).join('') : `
+                <div class="${others.length?'py-4':'py-12'} text-center space-y-2">
                   <p class="text-sm font-semibold">${emptyMessage}</p>
                   ${workspaceAlbums.length?'':albumButton('Browse Albums', () => navigate('library'), true)}
                 </div>`}
+            ${pending.length ? heading('Not matched yet', pending) + pending.map(card).join('') : ''}
+            ${settled.length ? `<details ${showSettled?'open':''} ${listen("toggle", function() { showSettled = this.open; })}>
+              <summary class="pref-heading">No differences · ${settled.length}</summary>
+              <div class="space-y-2">${settled.map(card).join('')}</div>
+            </details>` : ''}
           </div>
           ${visible.length ? `
             <div class="shrink-0 p-2 border-t border-slate-700 bg-slate-900 dark:bg-slate-800 space-y-2">
@@ -1028,18 +1077,20 @@
         ? esc(display(values[0]))
         : `<span class="album-tag-mixed">Mixed across ${values.length} tracks</span>`;
       if (!fields.length) return '<p>No tags found on this album.</p>';
+      const differs = field => files.some((file, index) => JSON.stringify(file.original[field] ?? null) !== JSON.stringify(proposed[index][field] ?? null));
+      const compare = fields.some(differs);
       return `<table class="album-tag-comparison">
-        <thead><tr><th scope="col">Tag</th><th scope="col">Original</th><th scope="col">Proposed</th></tr></thead>
+        <thead><tr><th scope="col">Tag</th>${compare ? '<th scope="col">Original</th><th scope="col">Proposed</th>' : '<th scope="col">Value</th>'}</tr></thead>
         <tbody>${fields.map(field => {
           const before = files.map(file => file.original[field] ?? null);
           const after = proposed.map(tags => tags[field] ?? null);
           const changed = before.some((value, index) => JSON.stringify(value) !== JSON.stringify(after[index]));
           return `<tr class="${changed?'album-tag-difference':''}">
             <th scope="row">${esc(field)}</th>
-            <td>${aggregate(before)}</td>
-            <td>${aggregate(after)}${renderAction(field, uniform(after) ? after[0] : null)}
+            ${compare ? `<td>${aggregate(before)}</td>` : ''}
+            <td><div class="tag-value"><span>${aggregate(after)}</span>${renderAction(field, uniform(after) ? after[0] : null)}</div>
               ${!uniform(before) || !uniform(after) ? `<details class="mt-1"><summary>Track values</summary>
-                ${files.map((file,index) => `<p class="py-1"><strong>${esc(file.path.split('/').pop())}</strong><br>${esc(display(before[index]))} → ${esc(display(after[index]))}</p>`).join('')}
+                ${files.map((file,index) => `<p class="py-1"><strong>${esc(file.path.split('/').pop())}</strong><br>${compare ? esc(display(before[index])) + ' → ' : ''}${esc(display(after[index]))}</p>`).join('')}
               </details>` : ''}
             </td></tr>`;
         }).join('')}</tbody></table>`;
@@ -2105,33 +2156,26 @@
     function renderModal() {
       if (!state.modal) return '';
 
-      // Wrap helper
-      const sheetWrap = (title, body, footer = '', back = closeModal) => `
-        <div class="absolute inset-0 bg-slate-950/60 backdrop-blur-[2px] z-40 flex flex-col justify-end sm:justify-center">
-          <div class="w-full h-full sm:h-[94%] bg-white dark:bg-slate-900 sm:rounded-t-[1.75rem] flex flex-col overflow-hidden animate-slide-up shadow-2xl">
-            <div class="shrink-0 flex items-center justify-between px-4 py-3 border-b border-slate-200 dark:border-slate-800">
-              <button ${listen("click", back)} class="p-2 -ml-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 touch-target flex items-center justify-center" aria-label="Back">${icons.arrowLeft}</button>
-              <h2 class="text-sm font-bold truncate px-2">${title}</h2>
-              <div class="w-9"></div>
+      // One bottom sheet for every slide-up menu: it is as tall as its contents, up to just
+      // below the top. Long or tabbed ones stay tall, so switching tabs does not move them.
+      const tall = ['track-editor','album-tag-comparison','album-proposal','album-match','album-preferences',
+        'bulk-editor','scripts','preferences','pref-page','from-filenames'].includes(state.modal);
+      const sheetWrap = (title, body, footer = '', back = closeSheet) => {
+        const nested = back !== closeSheet;
+        const dismiss = `<button type="button" ${listen("click", back)} class="sheet-dismiss" aria-label="${nested?'Back':'Close'}">${nested?icons.arrowLeft:icons.x}</button>`;
+        return `
+        <div class="sheet-overlay z-40" ${listen("click", async function(event) { if(event.target===this) await closeSheet(); })}>
+          <div class="sheet${tall?' tall':''} bg-white dark:bg-slate-900 animate-slide-up shadow-2xl" role="dialog" aria-modal="true">
+            <div class="sheet-header${nested?' nested':''}">
+              ${nested?dismiss:''}<h2 class="truncate">${title}</h2>${nested?'':dismiss}
             </div>
-            <div class="flex-1 overflow-y-auto px-4 py-4 space-y-4">${body}</div>
-            ${footer ? `<div class="shrink-0 p-3 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">${footer}</div>` : ''}
+            <div class="sheet-body overflow-y-auto space-y-4">${body}</div>
+            ${footer ? `<div class="sheet-footer">${footer}</div>` : ''}
           </div>
         </div>
       `;
-
-      // Compact bottom dialog helper
-      const dialogWrap = (title, body) => `
-        <div class="absolute inset-0 bg-slate-950/60 backdrop-blur-[2px] z-40 flex items-end" ${listen("click", async function(event) { if(event.target===this) await closeModal(); })}>
-          <div class="w-full bg-white dark:bg-slate-900 rounded-t-[1.75rem] p-4 space-y-4 animate-slide-up shadow-2xl max-h-[85%] overflow-y-auto">
-            <div class="flex items-center justify-between">
-              <h3 class="text-base font-bold">${title}</h3>
-              <button ${listen("click", async function(event) { await closeModal() })} class="p-2 rounded-xl bg-slate-100 dark:bg-slate-800">${icons.x}</button>
-            </div>
-            ${body}
-          </div>
-        </div>
-      `;
+      };
+      const dialogWrap = (title, body) => sheetWrap(title, body);
 
       if (state.modal === 'album-tag-comparison') return sheetWrap('Compare tags',renderAlbumTagComparison(),'',
         () => { state.modal = 'album-proposal'; render(); });
@@ -2189,7 +2233,7 @@
       if (state.modal === 'settings') {
         return dialogWrap('Status & Settings', `
           <div class="space-y-4 text-sm">
-            <button ${listen("click", () => { state.modal='preferences'; render(); })} class="w-full p-3 rounded-xl bg-indigo-600 text-white font-semibold">Full preferences ›</button>
+            <button ${listen("click", () => { state.prefScroll=0; state.modal='preferences'; render(); })} class="w-full p-3 rounded-xl bg-indigo-600 text-white font-semibold">Full preferences ›</button>
             <div>
               <div class="text-xs font-bold uppercase text-slate-500 mb-2">Theme</div>
               <div class="grid grid-cols-3 gap-2">
@@ -2613,6 +2657,7 @@
         id: file.id, localOnly: Boolean(file.local_only), groupId: file.group_id, clusterId: file.cluster_id, title: file.title || file.path.split('/').pop(),
         artist: file.artist, album: file.album, albumArtist: current.albumartist?.[0],
         path: file.path, cover: file.art ? [file.art] : null, cluster: file.cluster,
+        disc: file.disc || 0, number: file.track || 0,
         matched: file.matched || file.assignment,
         status: file.root_state === 'offline' || file.state === 'missing' ? 'offline' :
           file.state === 'error' ? 'readerror' : file.capabilities?.tags === false ? 'readonly' :
@@ -2650,18 +2695,20 @@
         pageKey = key;
       }
       try {
-        const [workspaces, access] = await Promise.all([api('workspaces'), api('access')]);
+        const [workspaces, access, counts] = await Promise.all([api('workspaces'), api('access'),
+          api('library/counts?' + query({workspace:state.activeWsId}))]);
         if (version !== refreshVersion) return;
         state.workspaces = workspaces.map(w => ({...w, trackIds: []}));
         state.activeWsId = activeWorkspace().id;
+        state.draftCount = counts.drafts;
+        libraryTrackCount = counts.tracks;
         state.accessMode = access.password_required ? 'password-protected' : 'lan-open';
         if (state.view === 'library') {
           const status = ({accepted:'accepted',drafts:'modified',unmatched:'unmatched',readerrors:'errors',offline:'offline',...Object.fromEntries(libraryHealth.map(([key])=>[key,key]))})[state.libFilter] || '';
           const mode = state.libScope || state.libMode === 'tracks' ? 'files' : state.libMode;
           const after = cursors.lib.at(-1);
-          const [result, counts] = await Promise.all([api('library/' + mode + '?' + query({q:state.libSearch,workspace:state.activeWsId,...(['albums','artists','files'].includes(mode) ? {all:'1'} : {}),after:mode === 'folders' ? '' : after,artist_after:after,folder_after:after,sort:state.libSort,
-            folder:state.libScope?.type === 'folder' ? state.libScope.name : '',album:state.libScope?.type === 'album' ? state.libScope.id : '',artist:state.libScope?.type === 'artist' ? state.libScope.name : '',status})), api('library/counts')]);
-          libraryTrackCount = counts.tracks;
+          const result = await api('library/' + mode + '?' + query({q:state.libSearch,workspace:state.activeWsId,...(['albums','artists','files'].includes(mode) ? {all:'1'} : {}),after:mode === 'folders' ? '' : after,artist_after:after,folder_after:after,sort:state.libSort,
+            folder:state.libScope?.type === 'folder' ? state.libScope.name : '',album:state.libScope?.type === 'album' ? state.libScope.id : '',artist:state.libScope?.type === 'artist' ? state.libScope.name : '',status}));
           if (version !== refreshVersion) return;
           next.lib = result.after;
           state.tracks = mode === 'files' ? result.items.map(track) : [];
@@ -2704,6 +2751,7 @@
           if (!state.modal) pollTimer = setTimeout(() => { if (!state.modal) refresh(false, true); }, 1800);
           if (polling && same) return;
         }
+        seenViews.add(state.view);
         if (resultsOnly && state.view === 'library') updateLibraryResults();
         else render();
       } catch (error) {
@@ -2729,17 +2777,61 @@
       debounce = setTimeout(() => refresh(true), 300);
     }
 
+    const seenViews = new Set();
     function navigate(view) {
       state.view = view;
       libraryComposing = false;
       state.modal = null;
-      if (location.hash !== '#' + view) history.pushState(null, '', '#' + view);
+      // Changing tabs ends a visit to an album that was opened from the workspace
+      if (state.libScope?.from === 'workspace') state.libScope = null;
+      // A sheet's Back entry is replaced, so Back doesn't have to be pressed twice
+      if (history.state?.layer) history.replaceState(null, '', '#' + view);
+      else if (location.hash !== '#' + view) history.pushState(null, '', '#' + view);
+      // Switch tabs at once with what was last there, then bring it up to date
+      if (seenViews.has(view) && !(view === 'library' && state.libScope)) render();
       return refresh();
+    }
+
+    // Back closes the sheet, or leaves the album, before it leaves the screen
+    let unwinding = false;
+    function syncBackGuard() {
+      if (unwinding) return;
+      const deep = Boolean(state.modal) || (state.view === 'library' && Boolean(state.libScope));
+      const guarded = Boolean(history.state?.layer);
+      if (deep && !guarded) history.pushState({layer:true}, '', location.href);
+      else if (!deep && guarded) { unwinding = true; history.back(); }
+    }
+    function goUp() {
+      if (state.modal) {
+        const button = document.querySelector('#app .album-actions-back:not([disabled])')
+          || document.querySelector('#app .sheet-overlay .sheet-dismiss, #app .album-popup-icon-button');
+        if (button) button.click(); else closeModal();
+        return true;
+      }
+      const button = state.view === 'library' && state.libScope && document.getElementById('scope-back');
+      if (button) button.click();
+      return Boolean(button);
     }
     const route = () => ['library','workspace','search','activity'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'library';
     state.view = route();
-    window.addEventListener('popstate', () => { state.view = route(); state.modal = null; refresh(); });
-    function closeModal() { state.modal = null; return refresh(); }
+    window.addEventListener('popstate', () => {
+      if (unwinding) {
+        unwinding = false;
+        history.replaceState(history.state, '', '#' + state.view);
+        syncBackGuard();
+        return;
+      }
+      if (goUp()) { syncBackGuard(); return; }
+      state.view = route(); state.modal = null; refresh();
+    });
+    // The sheet leaves at once; the list behind it is brought up to date afterwards
+    function closeModal() { state.modal = null; render(); return refresh(); }
+    const editorDirty = () => Object.keys(editorValues || {}).some(key => editorValues[key] !== (editorBaseline[key] || ''));
+    // Closing by hand: don't throw typed tags away without asking
+    function closeSheet() {
+      if (state.modal === 'track-editor' && editorDirty() && !confirm('Discard your unsaved edits?')) return;
+      return closeModal();
+    }
 
     function pageTo(kind, change) {
       const pages = cursors[kind];
@@ -2759,7 +2851,7 @@
     }
 
     function openFolder(path) {
-      state.libScope = {type:'folder',name:path};
+      state.libScope = {type:'folder',name:path,mode:'folders',filter:state.libFilter,visit:Date.now()};
       state.libMode = 'tracks';
       state.libSearch = '';
       return refresh();
@@ -2789,7 +2881,7 @@
     }
 
     function openArtist(a) {
-      state.libScope = {type:'artist',name:a.name};
+      state.libScope = {type:'artist',name:a.name,mode:'artists',filter:state.libFilter,visit:Date.now()};
       state.libMode = 'tracks';
       state.libSearch = '';
       return refresh();
@@ -2799,7 +2891,6 @@
       else state.libSelected.add(id);
       render();
     }
-    function selectLibPage() { state.tracks.forEach(t => state.libSelected.add(t.id)); render(); }
     async function workspaceAction(action, files, extra = {}) {
       const workspaces = await api('workspaces');
       const revision = workspaces.find(w => w.id === state.activeWsId).revision;
@@ -3389,7 +3480,7 @@
     function renderToasts() {
       if (!state.toasts.length) return '';
       return `
-        <div class="absolute bottom-20 left-4 right-4 flex flex-col gap-2 z-50 pointer-events-none">
+        <div class="toast-stack flex flex-col gap-2 z-50 pointer-events-none">
           ${state.toasts.map(t => `
             <div class="pointer-events-auto px-3.5 py-2.5 rounded-2xl bg-slate-900 dark:bg-slate-800 text-white text-xs font-medium shadow-xl border border-slate-700 flex items-center justify-between gap-2 animate-fade-in">
               <span>${esc(t.message)}</span>
@@ -3403,40 +3494,94 @@
     // =========================================================================
     // MAIN RENDER
     // =========================================================================
+    // Each list keeps its place while you are away from it
+    const scrollMemory = new Map();
+    const screenPlace = () => [state.view, state.libMode, state.libScope?.visit, state.activeWsId, state.wsFilter, state.libFilter, workspaceAlbumFilter].join('|');
+    const screenLists = () => [...document.querySelectorAll('#app [class*="overflow-y-auto"]')].filter(e => !e.closest('.sheet-overlay, .sheet-ghost, .album-actions-overlay'));
+    const sheetLists = () => [...document.querySelectorAll('#app .sheet-overlay [class*="overflow-y-auto"]')];
+
+    // A redraw builds new elements: an animation that was running carries on from the same point
+    const resume = (overlay, since) => {
+      const age = `-${Math.round(performance.now() - since)}ms`;
+      overlay.style.animationDelay = age;
+      overlay.querySelector('.sheet').style.animationDelay = age;
+    };
+    const SHEET_IN = 320;
+
+    // A closing sheet slides away rather than vanishing: a copy that cannot be touched.
+    // It starts wherever the sheet is, so one that was dragged down keeps going.
+    function sheetGhost() {
+      const overlay = document.querySelector('#app .sheet-overlay');
+      if (!overlay) return null;
+      const ghost = overlay.cloneNode(true);
+      ghost.className = 'sheet-ghost';
+      ghost.inert = true;
+      for (const node of [ghost, ...ghost.querySelectorAll('*')]) {
+        node.classList.remove('animate-slide-up', 'animate-fade-in', 'pulling', 'sheet-forward', 'sheet-back');
+        for (const name of node.getAttributeNames()) if (name === 'id' || name.startsWith('data-handler-')) node.removeAttribute(name);
+      }
+      const duration = state.leaveMs || 220;
+      state.leaveMs = 0;
+      ghost.born = performance.now();
+      ghost.style.animationDuration = ghost.querySelector('.sheet').style.animationDuration = duration + 'ms';
+      ghost.style.animationDelay = ghost.querySelector('.sheet').style.animationDelay = '';
+      ghost.scrolls = [...overlay.querySelectorAll('[class*="overflow-y-auto"]')].map(e => e.scrollTop);
+      setTimeout(() => ghost.remove(), duration + 30);
+      return ghost;
+    }
+
     function render() {
       // Keep the filter bar's scroll position across redraws
       const x = document.getElementById('filter-chips')?.scrollLeft;
       if (x !== undefined) state.chipScroll = x;
-      // A sheet that is already open should redraw in place: no replayed animation, same scroll
-      const same = state.modal && state.modal === state.shownModal;
-      const scrolls = same ? [...document.querySelectorAll('#app [class*="overflow-y-auto"]')].map(e => e.scrollTop) : [];
-      // Selecting a row redraws the screen: keep the list's place and don't replay the selection bar
-      const place = () => [state.view, state.libMode, state.libScope?.name, state.activeWsId, state.wsFilter, state.libFilter].join('|');
-      const lists = () => [...document.querySelectorAll('#app [class*="overflow-y-auto"]')].filter(e => !e.closest('.z-40'));
-      const samePlace = state.shownPlace === place();
-      const tops = samePlace ? lists().map(e => e.scrollTop) : [];
-      const hadBar = [...document.querySelectorAll('#app .drag-sheet')].some(e => !e.closest('.z-40'));
+      const key = state.modal ? state.modal + (state.modal === 'pref-page' ? ':' + state.prefPage : '') : '';
+      const previous = state.shownSheet;
+      const old = document.querySelector('#app .sheet');
+      const height = old?.offsetHeight;
+      const wasNested = Boolean(old?.querySelector('.sheet-header.nested'));
+      const scrolls = key === previous ? sheetLists().map(e => e.scrollTop) : [];
+      if (previous === 'preferences') state.prefScroll = sheetLists()[0]?.scrollTop || 0;
+      const lists = screenLists();
+      if (lists.length) scrollMemory.set(state.shownPlace, lists.map(e => e.scrollTop));
+      // A ghost still on its way out survives this redraw
+      const ghost = !state.modal && previous ? sheetGhost() : document.querySelector('#app .sheet-ghost');
       renderScreen();
-      // Full-screen sheets hold long content: open them at full height
-      if (!same) state.sheetExpanded = state.modal === 'album-preferences' || Boolean(document.querySelector('#app .z-40 > .h-full'));
-      lists().forEach((e, i) => e.scrollTop = tops[i] || 0);
-      state.shownPlace = place();
-      if (hadBar && samePlace) document.querySelectorAll('#app .animate-slide-up').forEach(e => {
-        if (e.closest('.z-40')) return;
-        e.classList.remove('animate-slide-up');
-        e.classList.add('drag-sheet');
-        e.insertAdjacentHTML('afterbegin', '<div class="grab" aria-hidden="true"><span></span></div>');
-      });
-      document.querySelectorAll('#app .animate-slide-up').forEach(el => {
-        el.classList.add('drag-sheet');
-        if (el.closest('.z-40') && state.sheetExpanded) el.classList.add('expanded');
-        el.insertAdjacentHTML('afterbegin', '<div class="grab" aria-hidden="true"><span></span></div>');
-      });
-      if (same) {
-        document.querySelectorAll('#app .animate-slide-up, #app .animate-fade-in').forEach(e => e.classList.remove('animate-slide-up', 'animate-fade-in'));
-        document.querySelectorAll('#app [class*="overflow-y-auto"]').forEach((e, i) => e.scrollTop = scrolls[i] || 0);
+      const place = screenPlace();
+      const tops = scrollMemory.get(place) || [];
+      screenLists().forEach((e, i) => e.scrollTop = tops[i] || 0);
+      state.shownPlace = place;
+      const panel = document.querySelector('#app .sheet');
+      const same = panel && key === previous;
+      if (panel) {
+        panel.classList.add('drag-sheet');
+        panel.insertAdjacentHTML('afterbegin', '<div class="grab" aria-hidden="true"><span></span></div>');
+        const overlay = panel.parentElement;
+        const body = panel.querySelector('.sheet-body');
+        if (!previous) state.sheetOpened = performance.now();
+        const opening = performance.now() - state.sheetOpened < SHEET_IN;
+        // Only the first sheet slides up; redraws and sheet-to-sheet moves stay put
+        if (opening) { overlay.classList.add('opening'); resume(overlay, state.sheetOpened); }
+        else panel.classList.remove('animate-slide-up');
+        if (same) {
+          panel.querySelectorAll('.animate-fade-in').forEach(e => e.classList.remove('animate-fade-in'));
+          sheetLists().forEach((e, i) => e.scrollTop = scrolls[i] || 0);
+        } else if (previous) {
+          const nested = Boolean(panel.querySelector('.sheet-header.nested'));
+          body.classList.add(nested === wasNested ? 'animate-fade-in' : nested ? 'sheet-forward' : 'sheet-back');
+          if (state.modal === 'preferences') body.scrollTop = state.prefScroll || 0;
+        }
+        // Grow or shrink to the new contents instead of jumping
+        const now = panel.offsetHeight;
+        if (previous && !opening && height && Math.abs(now - height) > 2 && !matchMedia('(prefers-reduced-motion: reduce)').matches)
+          panel.animate([{height: height + 'px'}, {height: now + 'px'}], {duration: 240, easing: 'cubic-bezier(.32,.72,0,1)'});
       }
-      state.shownModal = state.modal;
+      if (ghost) {
+        document.getElementById('app').append(ghost);
+        ghost.querySelectorAll('[class*="overflow-y-auto"]').forEach((e, i) => e.scrollTop = ghost.scrolls?.[i] || 0);
+        resume(ghost, ghost.born);
+      }
+      state.shownSheet = panel ? key : '';
+      syncBackGuard();
       const bar = document.getElementById('filter-chips');
       if (bar) bar.scrollLeft = state.chipScroll || 0;
     }
@@ -3550,23 +3695,12 @@
     }, true);
     document.addEventListener('touchstart', () => {}, { passive: true });
   
-    // Drag a sheet up to expand, down to collapse or dismiss
-    function setExpanded(sheet, open) {
-      state.sheetExpanded = open;
-      sheet.style.transition = '';
-      sheet.classList.remove('animate-slide-up');
-      sheet.classList.toggle('expanded', open);
-    }
-    document.addEventListener('click', e => {
-      const sheet = e.target.closest('.grab')?.closest('.drag-sheet');
-      if (sheet && sheet.closest('.z-40') && !(Date.now() - state.draggedAt < 300)) setExpanded(sheet, !state.sheetExpanded);
-    });
+    // Drag a sheet down to dismiss it: from its handle, its header, or contents scrolled to the top
     let pull = null;
     function pullStart(target, x, y) {
-      const sheet = target.closest('.drag-sheet');
+      const sheet = target.closest('.sheet-overlay .sheet');
       if (!sheet) return;
-      const onHandle = !!target.closest('.grab');
-      if (!onHandle) {
+      if (!target.closest('.grab, .sheet-header')) {
         if (target.closest('input, textarea, select')) return;
         // Content that is scrolled down keeps scrolling instead
         for (let n = target; n && n !== sheet.parentElement; n = n.parentElement) if (n.scrollTop > 0) return;
@@ -3575,49 +3709,46 @@
     }
     function pullMove(x, y, e) {
       if (!pull) return;
-      const dy = y - pull.y;
-      // Partly open: an upward drag expands the sheet before anything scrolls
-      if (!pull.active && dy < 0 && -dy > Math.abs(x - pull.x) && pull.sheet.closest('.z-40') && !state.sheetExpanded) {
-        if (e.cancelable) e.preventDefault();
-        if (dy < -30) { setExpanded(pull.sheet, true); pull = null; }
-        return;
-      }
       if (!pull.active) {
+        const dy = y - pull.y;
         if (Math.abs(dy) < 8 && Math.abs(x - pull.x) < 8) return;
         if (dy <= 0 || Math.abs(x - pull.x) > dy) { pull = null; return; }
         pull.active = true;
+        pull.y = y; // start from rest rather than jumping the distance it took to notice
         pull.sheet.classList.remove('animate-slide-up');
         pull.sheet.classList.add('pulling');
-        pull.sheet.style.transition = 'none';
+        pull.sheet.style.transition = pull.sheet.parentElement.style.transition = 'none';
+        pull.sheet.parentElement.classList.remove('opening');
       }
       if (e.cancelable) e.preventDefault();
       const now = performance.now();
       pull.speed = (y - pull.last) / Math.max(now - pull.time, 1);
-      pull.last = y; pull.time = now; pull.dy = Math.max(dy, 0);
+      pull.last = y; pull.time = now; pull.dy = Math.max(y - pull.y, 0);
+      // The sheet follows the finger and the dimming behind it lifts with it
       pull.sheet.style.transform = `translateY(${pull.dy}px)`;
+      pull.sheet.parentElement.style.setProperty('--veil', Math.max(1 - pull.dy / pull.sheet.offsetHeight, 0));
     }
     function pullEnd(cancelled) {
       const d = pull; pull = null;
       if (!d || !d.active) return;
-      state.draggedAt = Date.now(); // so a mouse drag isn't also read as a tap
-      const flick = d.speed > 0.5 && d.dy > 30 && performance.now() - d.time < 100;
-      const close = cancelled !== true && (flick || d.dy > Math.min(140, d.sheet.offsetHeight * 0.4));
+      state.draggedAt = Date.now(); // so a mouse drag isn't also read as a tap outside
       d.sheet.classList.remove('pulling');
-      d.sheet.style.transition = 'transform .25s cubic-bezier(.22,1,.36,1)';
-      d.sheet.style.transform = close ? 'translateY(110%)' : '';
-      // From full height, a shorter pull collapses first; a very long one closes
-      if (close && state.sheetExpanded && d.dy < d.sheet.offsetHeight * 0.6) {
-        d.sheet.style.transform = '';
-        setExpanded(d.sheet, false);
-        return;
+      const speed = performance.now() - d.time < 100 ? d.speed : 0;
+      const far = d.dy > Math.min(160, d.sheet.offsetHeight * 0.35);
+      // Let go while heading back up, and it stays
+      if (cancelled !== true && speed > -0.2 && (far || speed > 0.45 && d.dy > 24)) {
+        // It leaves about as fast as it was moving
+        state.leaveMs = Math.round(Math.min(260, Math.max(130, (d.sheet.offsetHeight - d.dy) / Math.max(speed, 1.5))));
+        const before = state.modal;
+        closeSheet()?.catch(error => showToast(error.message));
+        if (state.modal !== before) return;
+        state.leaveMs = 0; // kept open, for unsaved edits
       }
-      if (!close) return;
-      setTimeout(() => {
-        if (!d.sheet.isConnected) return;
-        const overlay = d.sheet.closest('.z-40');
-        if (overlay) (d.sheet.querySelector('button[aria-label="Back"]') || d.sheet.querySelector('button'))?.click();
-        else { state.wsSelected.clear(); render(); }
-      }, 220);
+      const overlay = d.sheet.parentElement;
+      d.sheet.style.transition = 'transform .32s cubic-bezier(.32,.72,0,1)';
+      overlay.style.transition = 'background-color .32s ease';
+      d.sheet.style.transform = '';
+      overlay.style.removeProperty('--veil');
     }
     document.addEventListener('touchstart', e => e.touches.length === 1 && pullStart(e.target, e.touches[0].clientX, e.touches[0].clientY), { passive: true });
     document.addEventListener('touchmove', e => pullMove(e.touches[0].clientX, e.touches[0].clientY, e), { passive: false });

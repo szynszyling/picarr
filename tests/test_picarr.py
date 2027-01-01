@@ -898,6 +898,31 @@ def test_artist_browse_and_add_album_to_workspace(service):
     )
 
 
+def test_album_lists_in_track_order_and_counts_workspace_drafts(service):
+    # names and titles sort against the sleeve: disc and track numbers must win
+    for name, title, disc, number in (
+        ("a", "Alpha", "2", "1"),
+        ("b", "Bravo", "1", "10/12"),
+        ("c", "Charlie", "1", "2"),
+    ):
+        shutil.copyfile(FIXTURES / "test.flac", service.root / f"{name}.flac")
+        file = FLAC(service.root / f"{name}.flac")
+        file.update(album=["Order"], artist=["Sleeve"], albumartist=["Sleeve"])
+        file.update(title=[title], discnumber=[disc], tracknumber=[number])
+        file.save()
+    service.scan()
+    albums = service.request("library/albums")["items"]
+    album = next(item["id"] for item in albums if item["title"] == "Order")
+    rows = service.request(f"library/files?album={album}&all=1")["items"]
+    assert [row["title"] for row in rows] == ["Charlie", "Bravo", "Alpha"]
+    assert [(row["disc"], row["track"]) for row in rows] == [(1, 2), (1, 10), (2, 1)]
+
+    service.edit(service.request(f"files/{rows[0]['id']}"), {"title": ["Draft"]})
+    assert service.request("library/counts?workspace=default")["drafts"] == 0
+    service.request("album-workspaces/default/add", "POST", {"albums": [album]})
+    assert service.request("library/counts?workspace=default")["drafts"] == 1
+
+
 @pytest.mark.parametrize(
     "extension",
     [
