@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Bounded Cover Art Archive requests to approved public HTTPS hosts."""
+"""Bounded cover art requests to public HTTPS hosts."""
 
 import http.client
 import ipaddress
@@ -18,7 +18,40 @@ def approved_host(host):
     )
 
 
-def fetch(url, limit, types, contact):
+# The relationship types Picard's "allowed cover art URLs" source follows.
+COVER_LINKS = {"cover art link", "has_cover_art_at"}
+
+
+def linked_covers(release):
+    """Cover images that editors linked from a MusicBrainz release."""
+    covers = []
+    for relation in release.get("relations") or []:
+        if (
+            relation.get("target-type") != "url"
+            or relation.get("type") not in COVER_LINKS
+        ):
+            continue
+        url = (relation.get("url") or {}).get("resource", "")
+        parts = urlsplit(url)
+        if parts.scheme in {"http", "https"} and parts.hostname:
+            covers.append(
+                {
+                    "url": "https://" + url.partition("://")[2],
+                    "label": "Front",
+                    "front": True,
+                    "linked": True,
+                    "source": f"Linked from {parts.hostname}",
+                }
+            )
+    return covers[:3]
+
+
+def fetch_linked(url, limit, types, _contact):
+    """Like ``fetch`` for any public host, without telling it who is asking."""
+    return fetch(url, limit, types, None, allowed=bool)
+
+
+def fetch(url, limit, types, contact, *, allowed=approved_host):
     deadline = time.monotonic() + 15
     for _ in range(5):
         if time.monotonic() >= deadline:
@@ -27,14 +60,12 @@ def fetch(url, limit, types, contact):
         host = endpoint.hostname or ""
         if (
             endpoint.scheme != "https"
-            or not approved_host(host)
+            or not allowed(host)
             or endpoint.port not in (None, 443)
             or endpoint.username is not None
             or endpoint.password is not None
         ):
-            raise ValueError(
-                "Cover Art Archive returned an unsupported image location."
-            )
+            raise ValueError("Artwork provider returned an unsupported image location.")
         connection = http.client.HTTPSConnection(
             host, timeout=5, context=ssl.create_default_context()
         )
@@ -48,7 +79,7 @@ def fetch(url, limit, types, contact):
             and not address.is_reserved
         ]
         if not public:
-            raise ValueError("Cover Art Archive host has no public address.")
+            raise ValueError("Artwork host has no public address.")
         # Connect to the checked address while retaining TLS verification for the provider hostname.
         connection._create_connection = (
             lambda _address, timeout, source_address, address=public[0]: (
@@ -63,7 +94,9 @@ def fetch(url, limit, types, contact):
                 "GET",
                 path,
                 headers={
-                    "User-Agent": f"Picarr/0.1 ({contact})",
+                    "User-Agent": f"Picarr/0.1 ({contact})"
+                    if contact
+                    else "Picarr/0.1",
                     "Accept-Encoding": "identity",
                 },
             )

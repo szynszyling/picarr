@@ -5,7 +5,7 @@ web app working on a server library, so parity means the same results, not the
 same windows.
 
 **Done** works as in Picard. **Partial** works with the limit given. **To do** is
-planned. **Needs account** depends on a MusicBrainz login, which Picarr does not
+planned. **Not planned** was decided against. **Needs account** depends on a MusicBrainz login, which Picarr does not
 have yet. **Not applicable** belongs to a desktop program.
 
 ## Options
@@ -20,7 +20,7 @@ have yet. **Not applicable** belongs to a desktop program.
 | Tags: saving, timestamps, clearing, preserved and removed tags | Done | |
 | Tags: ID3, AAC, AC3, WAVE | Done | |
 | Cover art: embedding and cover files | Done | |
-| Cover art: providers, image types, processing | Partial | Cover Art Archive front covers, falling back to the release group. Other providers, image types and resizing are to do |
+| Cover art: providers, image types, processing | Partial | Cover Art Archive (release, then release group) and cover links on the release. Local image files as a source, image types and resizing are to do |
 | File naming and moving | Done | Naming scripts with preview and reviewed moves. Extra files follow once the last audio file has left |
 | Filename compatibility | Done | |
 | Matching | Partial | Picarr scores whole albums with its own thresholds in place of Picard's |
@@ -32,7 +32,7 @@ have yet. **Not applicable** belongs to a desktop program.
 | Option profiles | Partial | Named copies of all settings to switch between; Picard's layered overrides are not copied |
 | Network | Partial | Server, port and timeout. Proxy is to do |
 | Audio player | Partial | Plays a track or a whole album in the browser; no scrobbling |
-| Plugins | To do | Running third-party code on the server needs a safety design first |
+| Plugins | Not planned | Running third-party code on the server is a risk with no current need |
 | Interface, colours, toolbar, sessions, maintenance, updates | Not applicable | Picarr has its own theme, density and database backup |
 
 ## Actions

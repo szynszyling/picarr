@@ -2365,7 +2365,7 @@
               ${state.editorCoverSearchState==='results' ? artworkCandidates.map(candidate => `
                 <div class="flex gap-2 items-center p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
                   ${makeCover(candidate.digest,'','','w-10 h-10')}
-                  <div class="flex-1 text-[11px]"><div class="font-semibold">${esc(candidate.label)}</div><div class="text-slate-400">Cover Art Archive</div></div>
+                  <div class="flex-1 text-[11px]"><div class="font-semibold">${esc(candidate.label)}</div><div class="text-slate-400">${esc(candidate.source || 'Cover Art Archive')}</div></div>
                   <button ${listen("click", async function(event) { await stageCover(candidate.digest) })} class="px-2.5 py-1.5 rounded-lg bg-indigo-600 text-white text-[10px] font-semibold">Stage</button>
                 </div>
               `).join('') : ''}

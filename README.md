@@ -142,7 +142,7 @@ For rollback, stop Picarr and use an empty replacement state directory owned by 
 | AAC, AC-3, E-AC-3, AIFF, Monkey’s Audio, ASF/WMA/WMV, DSF, M4A/M4V, OptimFROG, Ogg Vorbis, Ogg Theora, Opus, Speex, TAK, TTA, WAV, WavPack | Verified Japanese title round trips on each available fixture. Other extensions use the Picard registry. MIDI and karaoke MIDI are index-only |
 | MusicBrainz edition and recording matching | Fixture-tested, including multi-disc compilations, alternate editions, duplicate titles, explicitly unmatched files and a provider outage |
 | AcoustID | Optional and fixture-tested with simulated Chromaprint and provider responses |
-| Embedded art | Front-cover upload, Cover Art Archive selection, and front-cover removal for MP3 and FLAC. Remote candidate workflows use mocked responses in tests |
+| Embedded art | Front-cover upload, selection from Cover Art Archive or a release's cover links, and front-cover removal for MP3 and FLAC. Remote candidate workflows use mocked responses in tests |
 | Naming and moves | Same root and filesystem. Reviewed folder creation and case-only renames on case-sensitive storage verified |
 | Workspace import/export | Picarr JSON plus native Picard sessions for indexed files. Desktop-only settings, uncoupled album entries, and embedded provider caches stay outside the workspace projection |
 | Picard options and features | Tracked item by item in [PICARD-PARITY.md](PICARD-PARITY.md) |

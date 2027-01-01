@@ -485,7 +485,7 @@ class Providers:
             raise ValueError("Set PICARR_CONTACT to use Cover Art Archive.")
         with self.worker.store.connect() as db:
             resolution = configured_preferences(db)["cover_resolution"]
-        key = dump(["cover-art", payload["release"], resolution])
+        key = dump(["cover-art-2", payload["release"], resolution])
         with self.worker.store.connect() as db:
             cached = db.execute(
                 "SELECT body FROM provider_cache WHERE key=? AND expires>?",
@@ -500,30 +500,48 @@ class Providers:
             ):
                 self.worker.checkpoint(job, {"covers": candidates, "file": payload})
                 return
-        try:
-            entries = self.cover_manifest(payload["release"], contact, resolution)
-            if not entries:
-                entries = self.group_covers(
-                    job, payload["release"], contact, resolution
-                )
-        except (OSError, TypeError):
-            raise ValueError("Cover Art Archive is unavailable.") from None
         candidates = []
         errors = 0
-        for item in entries:
-            self.worker.checkpoint(job)
-            try:
-                content = cover_archive.fetch(
-                    item["url"], 2_000_000, {"image/jpeg", "image/png"}, contact
-                )
-                if content is not None:
-                    digest = self.worker.media.save_upload(
-                        content,
-                        maximum=int(resolution) if resolution != "original" else None,
+        front = False
+        try:
+            for entries in self.cover_sources(
+                job, payload["release"], contact, resolution
+            ):
+                for item in entries:
+                    self.worker.checkpoint(job)
+                    download = (
+                        cover_archive.fetch_linked
+                        if item.get("linked")
+                        else cover_archive.fetch
                     )
-                    candidates.append({"digest": digest, "label": item["label"]})
-            except (OSError, ValueError):
-                errors += 1
+                    try:
+                        content = download(
+                            item["url"],
+                            2_000_000,
+                            {"image/jpeg", "image/png"},
+                            contact,
+                        )
+                        if content is None:
+                            continue
+                        digest = self.worker.media.save_upload(
+                            content,
+                            maximum=int(resolution)
+                            if resolution != "original"
+                            else None,
+                        )
+                    except (OSError, ValueError):
+                        errors += 1
+                        continue
+                    candidate = {"digest": digest, "label": item["label"]}
+                    if "source" in item:
+                        candidate["source"] = item["source"]
+                    candidates.append(candidate)
+                    front = front or is_front(item)
+                # Picard only asks the next source while a front cover is missing.
+                if front:
+                    break
+        except (OSError, TypeError):
+            raise ValueError("Cover Art Archive is unavailable.") from None
         if errors and not candidates:
             raise ValueError(
                 "The provider returned no downloadable JPEG or PNG artwork."
@@ -857,20 +875,21 @@ class Providers:
             return cover_archive.manifest(release, contact)
         return cover_archive.manifest(release, contact, resolution)
 
-    def group_covers(self, job, release, contact, resolution):
-        """Like Picard, offer the release group's cover when a release has none."""
-        response = self.musicbrainz(
-            job, f"/release/{release}", {"inc": "release-groups"}
+    def cover_sources(self, job, release, contact, resolution):
+        """Picard's cover sources, in its order, each asked only when reached."""
+        yield self.cover_manifest(release, contact, resolution)
+        details = self.musicbrainz(
+            job, f"/release/{release}", {"inc": "release-groups+url-rels"}
         )
-        group = (response.get("release-group") or {}).get("id", "")
-        if not MBID.fullmatch(group):
-            return []
-        return [
-            item | {"label": item["label"] + " (release group)"}
-            for item in cover_archive.manifest(
-                group, contact, resolution, entity="release-group"
-            )
-        ]
+        yield cover_archive.linked_covers(details)
+        group = (details.get("release-group") or {}).get("id", "")
+        if MBID.fullmatch(group):
+            yield [
+                item | {"label": item["label"] + " (release group)"}
+                for item in cover_archive.manifest(
+                    group, contact, resolution, entity="release-group"
+                )
+            ]
 
     def front_cover_reference(self, job, release, resolution):
         key = dump(["cover-front", release, resolution])
@@ -896,7 +915,7 @@ class Providers:
             (
                 entry
                 for entry in self.cover_manifest(release, contact, resolution)
-                if entry.get("front") or "front" in entry["label"].casefold()
+                if is_front(entry)
             ),
             None,
         )
@@ -1614,6 +1633,10 @@ def release_countries(release):
     return set(countries_from_node(release)) | (
         {release["country"]} if release.get("country") else set()
     )
+
+
+def is_front(cover):
+    return bool(cover.get("front")) or "front" in cover["label"].casefold()
 
 
 def preferred_release_country(release, preferences):

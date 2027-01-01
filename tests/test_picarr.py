@@ -3118,3 +3118,118 @@ def test_option_profiles(service):
     assert profile("delete", "Plain")["profiles"] == ["Strict"]
     profile("apply", "Plain", status=404)
     profile("save", " ", status=400)
+
+
+def test_cover_links_come_between_release_and_release_group(service):
+    service.stop()
+    image = service.root.parent / "linked.png"
+    image.write_bytes(
+        base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP436AAAAQhAaBNvzKQAAAAAElFTkSuQmCC"
+        )
+    )
+    service.start(
+        bootstrap=f"""
+import os
+from pathlib import Path
+os.environ["PICARR_CONTACT"] = "test@example.invalid"
+from picarr import cover_archive
+from picarr.providers import Providers
+from picarr.__main__ import main
+def image(url, *args):
+    if "broken" in url:
+        raise ValueError("no")
+    return Path({str(image)!r}).read_bytes()
+def manifest(release, contact, resolution="500", *, entity="release"):
+    if entity == "release":
+        return [{{"url": "https://archive.org/back", "label": "Back", "front": False}}]
+    return [{{"url": "https://archive.org/group", "label": "Front", "front": True}}]
+def provider(self, job, route, query):
+    assert "url-rels" in query["inc"], query
+    host = "broken.example" if route.endswith("2") else "shop.example"
+    return {{
+        "release-group": {{"id": "90000000-0000-0000-0000-000000000009"}},
+        "relations": [
+            {{"target-type": "url", "type": "discography entry",
+              "url": {{"resource": "https://other.example/page"}}}},
+            {{"target-type": "url", "type": "cover art link",
+              "url": {{"resource": "http://" + host + "/cover.jpg"}}}},
+        ],
+    }}
+cover_archive.manifest = manifest
+cover_archive.fetch = image
+cover_archive.fetch_linked = image
+Providers.musicbrainz = provider
+main()
+"""
+    )
+
+    def covers(release):
+        done = service.job("artwork/preview", {"release": release})
+        assert done["state"] == "done", done
+        return [
+            (item["label"], item.get("source")) for item in done["progress"]["covers"]
+        ]
+
+    assert covers("90000000-0000-0000-0000-000000000001") == [
+        ("Back", None),
+        ("Front", "Linked from shop.example"),
+    ]
+    # A link that fails to download leaves the release group as the fallback.
+    assert covers("90000000-0000-0000-0000-000000000002") == [
+        ("Back", None),
+        ("Front (release group)", None),
+    ]
+
+
+def test_linked_covers_stay_private_and_public(monkeypatch):
+    from picarr import cover_archive
+
+    assert (
+        cover_archive.linked_covers(
+            {
+                "relations": [
+                    {
+                        "target-type": "url",
+                        "type": "has_cover_art_at",
+                        "url": {"resource": "file:///etc/passwd"},
+                    }
+                ]
+            }
+        )
+        == []
+    )
+    with pytest.raises(ValueError, match="no public address"):
+        cover_archive.fetch_linked(
+            "https://127.0.0.1/cover.jpg", 100, {"image/jpeg"}, "me@example.invalid"
+        )
+
+    sent = {}
+
+    class Connection:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def request(self, method, path, headers):
+            sent.update(headers)
+            raise OSError("stop here")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(cover_archive.http.client, "HTTPSConnection", Connection)
+    monkeypatch.setattr(
+        cover_archive.socket,
+        "getaddrinfo",
+        lambda *args, **kwargs: [(None, None, None, None, ("93.184.215.14", 443))],
+    )
+    with pytest.raises(OSError):
+        cover_archive.fetch_linked(
+            "https://shop.example/c.jpg", 100, {"image/jpeg"}, "me@example.invalid"
+        )
+    assert sent["User-Agent"] == "Picarr/0.1"
+    # The ordinary archive requests still refuse unknown hosts.
+    with pytest.raises(ValueError, match="unsupported image location"):
+        cover_archive.fetch(
+            "https://shop.example/c.jpg", 100, {"image/jpeg"}, "me@example.invalid"
+        )
