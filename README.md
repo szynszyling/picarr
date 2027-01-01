@@ -1,3 +1,5 @@
+<img src="picarr/static/icon.svg" width="72" alt="">
+
 # Picarr
 
 Tag your music library from your phone. Picarr is a self-hosted web app that runs on the server where your music lives, built on [MusicBrainz Picard](https://picard.musicbrainz.org/).

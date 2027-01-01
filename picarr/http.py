@@ -562,11 +562,15 @@ class Handler(BaseHTTPRequestHandler):
                 "/",
                 "/app.js",
                 "/style.css",
+                "/icon.svg",
+                "/icon.png",
             }:
                 filename, mime = {
                     "/": ("index.html", "text/html"),
                     "/app.js": ("app.js", "text/javascript"),
                     "/style.css": ("style.css", "text/css"),
+                    "/icon.svg": ("icon.svg", "image/svg+xml"),
+                    "/icon.png": ("icon.png", "image/png"),
                 }[parts.path]
                 self.reply(
                     (STATIC / filename).read_bytes(), mime=mime + "; charset=utf-8"

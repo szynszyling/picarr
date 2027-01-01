@@ -898,6 +898,13 @@ def test_artist_browse_and_add_album_to_workspace(service):
     )
 
 
+def test_app_icons_are_served(service):
+    for name, kind in (("icon.svg", "image/svg+xml"), ("icon.png", "image/png")):
+        with urlopen(f"http://127.0.0.1:{service.port}/{name}", timeout=3) as response:
+            assert response.headers.get_content_type() == kind
+            assert response.read()
+
+
 def test_album_lists_in_track_order_and_counts_workspace_drafts(service):
     # names and titles sort against the sleeve: disc and track numbers must win
     for name, title, disc, number in (

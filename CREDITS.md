@@ -15,6 +15,10 @@ The icons in `picarr/static/picard-icons/` are copied from Picard's `resources/i
 
 > Picard v2.0 interface icons made by Sambhav Kothari <sambhavs.email@gmail.com> and Madebyoliver, Pixel Buddha, Nikita Golubev, Maxim Basinski and Smashicons from www.flaticon.com
 
+## Picarr's icon
+
+`picarr/static/icon.svg` and `icon.png` are original to Picarr. Picarr does not use the Picard or MusicBrainz logos as its own.
+
 ## Other components
 
 | Component | Use | Licence |
