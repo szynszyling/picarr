@@ -2120,7 +2120,9 @@
       await navigate('activity');
     }
 
-    function renderReviewItems(items) {
+    function renderReviewItems(changed) {
+      // Listed as they sit on disk: by folder, then track-numbered file names in order
+      const items = [...changed].sort((a, b) => String(a.path).localeCompare(String(b.path), undefined, {numeric:true}));
       const shown = values => values == null ? '—' : [].concat(values).join('; ');
       function changes(t) {
         const lines = Object.keys(t.patch || {}).map(key => `<div class="tag-change">

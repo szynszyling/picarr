@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libdbus-1-3 libegl1 libgl1 libglib2.0-0t64 libxkbcommon0 libdiscid0 libchromaprint-tools
+      - run: pip install --require-hashes -r picard/requirements.txt -r picarr/requirements-search.txt
+      - run: pip install pytest==9.2.0 ruff==0.17.8
+      - run: ruff check picarr tests
+      - run: ruff format --check picarr tests
+      - run: node --check picarr/static/app.js
+      - run: python -m pytest -q tests
+        env:
+          PYTHONPATH: picard
+          QT_QPA_PLATFORM: offscreen
+
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - run: docker build -t picarr .

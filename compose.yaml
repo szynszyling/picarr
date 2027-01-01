@@ -12,6 +12,7 @@ services:
       PICARR_ROOTS: '${PICARR_ROOTS:-{}}'
       PICARR_PASSWORD_FILE: /run/secrets/picarr_password
       PICARR_CONTACT: "${PICARR_CONTACT:-}"
+      PICARR_ACOUSTID_KEY: "${PICARR_ACOUSTID_KEY:-}"
       PICARR_ALLOWED_HOSTS: "${PICARR_ALLOWED_HOSTS:-}"
     secrets:
       - picarr_password

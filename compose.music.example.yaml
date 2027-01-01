@@ -4,5 +4,6 @@ services:
       - type: bind
         source: "${PICARR_MUSIC_PATH:?Set PICARR_MUSIC_PATH to your music directory}"
         target: /music
+        read_only: ${PICARR_MUSIC_READONLY:-false}
         bind:
           create_host_path: false
