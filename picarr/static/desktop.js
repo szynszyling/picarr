@@ -262,7 +262,8 @@ const Desktop = (() => {
     selectionChanged();
   }
 
-  // Name, Picard icon, shortcut, action and when it can be used
+  // Name, Picard icon, shortcut, action and when it can be used. Browsers keep Ctrl+T for tabs,
+  // so Picard's two shortcuts that use it are left out.
   const some = () => selected.size > 0;
   const commands = {
     addFolder: ['Add folder', 'folder', 'Ctrl+E', addFromFolder],
@@ -275,7 +276,7 @@ const Desktop = (() => {
     lookup: ['Lookup', 'picard-auto-tag', 'Ctrl+L', lookup, () => lookupIds().length],
     scan: ['Scan', 'picard-analyze', 'Ctrl+Y', scan, () => lookupIds().length],
     browser: ['Lookup in browser', 'lookup-musicbrainz', 'Ctrl+Shift+L', inBrowser, some],
-    search: ['Search for similar albums…', 'lookup-musicbrainz', 'Ctrl+T', searchManually, some],
+    search: ['Search for similar albums…', 'lookup-musicbrainz', '', searchManually, some],
     rip: ['Look up from rip log…', 'media-optical', '', ripLog, some],
     save: ['Save', 'document-save', 'Ctrl+S', save, some],
     match: ['Review match…', 'media-optical', '', () => openAlbumProposal(proposed()), () => proposed()],
@@ -288,7 +289,7 @@ const Desktop = (() => {
     local: ['Manage locally', 'folder', '', () => setAlbumLocalManagement(need(lookupIds()), true), () => lookupIds().length],
     enable: ['Enable lookup', 'picard-auto-tag', '', () => setAlbumLocalManagement(need(albumSelection()), false),
       () => albumSelection().some(id => byId(id)?.local_only)],
-    filenames: ['Tags from file names…', 'picard-tags-from-filename', 'Ctrl+Shift+T', () => openFilenames(need(albumSelection())), some],
+    filenames: ['Tags from file names…', 'picard-tags-from-filename', '', () => openFilenames(need(albumSelection())), some],
     scripts: ['Run tagging script…', 'picard-edit-tags', '', () => albumTool('scripts'), some],
     naming: ['Rename files…', 'document-save', '', () => albumTool('naming'), some],
     artist: ['Artist normalisation…', 'picard-edit-tags', '', () => albumTool('artist'), some],
